@@ -5,6 +5,8 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Controls;
+using System.Windows.Threading;
+using Ellipse = System.Windows.Shapes.Ellipse;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Runtime.InteropServices;
@@ -25,32 +27,98 @@ class Bar {
  // The transparent layered window lets pointer input pass through its entire surface.
  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr handle,int index);
  [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr handle,int index,int value);
+ [DllImport("user32.dll")] static extern bool GetCursorPos(out Point32 point);
+ [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+ [StructLayout(LayoutKind.Sequential)] struct Point32{public int X,Y;}
  static Window edge;
  static bool localDrive;
- static void DisplayEdge(bool active){
-   if(!active){
-     if(edge!=null){edge.Close();edge=null;}
-     return;
+ static DispatcherTimer edgeTimer;
+ static TranslateTransform edgeShift;
+ static Canvas edgeFx;
+ static Ellipse edgeHalo;
+ static Ellipse[] edgeTrail;
+ static Point[] edgeTrailPos;
+ static Point edgeLastPoint;
+ static bool edgeHasPoint,edgeDown;
+ static double edgeHeat;
+ static void StopEdgeMotion(){
+   if(edgeTimer!=null){edgeTimer.Stop();edgeTimer.Tick-=EdgeTick;edgeTimer=null;}
+   if(edgeShift!=null){edgeShift.BeginAnimation(TranslateTransform.XProperty,null);edgeShift.BeginAnimation(TranslateTransform.YProperty,null);edgeShift=null;}
+   edgeFx=null;edgeHalo=null;edgeTrail=null;edgeTrailPos=null;edgeHeat=0;edgeHasPoint=false;
+ }
+ static void EdgeRipple(Point p){
+   var fx=edgeFx;
+   var ring=new Ellipse{Width=22,Height=22,Stroke=Brushes.LightSkyBlue,StrokeThickness=1.4};
+   ring.RenderTransform=new ScaleTransform(.38,.38,11,11);Canvas.SetLeft(ring,p.X-11);Canvas.SetTop(ring,p.Y-11);fx.Children.Add(ring);
+   var d=TimeSpan.FromMilliseconds(360);var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
+   var grow=new DoubleAnimation(.38,2.35,d){EasingFunction=ease};
+   var st=(ScaleTransform)ring.RenderTransform;st.BeginAnimation(ScaleTransform.ScaleXProperty,grow);st.BeginAnimation(ScaleTransform.ScaleYProperty,grow);
+   var fade=new DoubleAnimation(.82,0,d){EasingFunction=ease};fade.Completed+=(s,e)=>fx.Children.Remove(ring);ring.BeginAnimation(UIElement.OpacityProperty,fade);
+ }
+ static void EdgeTick(object sender,EventArgs e){
+   if(edgeFx==null)return;
+   if(!SystemParameters.ClientAreaAnimation){edgeFx.Visibility=Visibility.Collapsed;StopEdgeMotion();return;}
+   Point32 m;if(!GetCursorPos(out m))return;
+   var p=edge.PointFromScreen(new Point(m.X,m.Y));short k=GetAsyncKeyState(1);
+   bool inside=p.X>=0&&p.Y>=0&&p.X<=edge.Width&&p.Y<=edge.Height,down=(k&0x8000)!=0,pressed=(k&1)!=0;
+   if(!inside){edgeHasPoint=false;edgeFx.Visibility=Visibility.Collapsed;edgeDown=down;return;}
+   bool entering=!edgeHasPoint,moved=entering||Math.Abs(p.X-edgeLastPoint.X)>.05||Math.Abs(p.Y-edgeLastPoint.Y)>.05;
+   if(moved){
+     if(edgeHasPoint)for(int i=edgeTrail.Length-1;i>=0;i--){
+       Point t=i==0?edgeLastPoint:edgeTrailPos[i-1],c=edgeTrailPos[i];
+       edgeTrailPos[i]=new Point(c.X+(t.X-c.X)*.6,c.Y+(t.Y-c.Y)*.6);
+       Canvas.SetLeft(edgeTrail[i],edgeTrailPos[i].X-edgeTrail[i].Width/2);Canvas.SetTop(edgeTrail[i],edgeTrailPos[i].Y-edgeTrail[i].Height/2);
+     }else{for(int i=0;i<edgeTrail.Length;i++)edgeTrailPos[i]=p;edgeHeat=0;}
+     if(edgeHasPoint)edgeHeat=1;
+     edgeLastPoint=p;edgeHasPoint=true;
+     Canvas.SetLeft(edgeHalo,p.X-edgeHalo.Width/2);Canvas.SetTop(edgeHalo,p.Y-edgeHalo.Height/2);
+     edgeFx.Visibility=Visibility.Visible;
    }
+   if(moved||edgeHeat>0){
+     if(!moved)edgeHeat*=.78;
+     if(edgeHeat<.02)edgeHeat=0;
+     for(int i=0;i<edgeTrail.Length;i++)edgeTrail[i].Opacity=(.22-i*.06)*edgeHeat;
+   }
+   if(!entering&&(!down?pressed:!edgeDown))EdgeRipple(p);
+   edgeDown=down;
+ }
+ static void DisplayEdge(bool active){
+   if(!active){StopEdgeMotion();if(edge!=null){var old=edge;edge=null;old.Close();}return;}
    if(edge!=null)return;
+   bool animate=SystemParameters.ClientAreaAnimation;
    var gradient=new LinearGradientBrush();
    gradient.StartPoint=new Point(0,0);
    gradient.EndPoint=new Point(1,.65);
    gradient.SpreadMethod=GradientSpreadMethod.Repeat;
-   var colors=new[]{"#73E5C7","#88B8FF","#ADA4F8","#73E5C7"};
+   var colors=new[]{"#72E6FF","#82ABFF","#B29AFF","#72E6FF"};
    for(int i=0;i<colors.Length;i++)
      gradient.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(colors[i]),i/3.0));
-   if(SystemParameters.ClientAreaAnimation){
+   if(animate){
      var shift=new TranslateTransform();
+     edgeShift=shift;
      gradient.RelativeTransform=shift;
-     var speed=TimeSpan.FromSeconds(5);
+     var speed=TimeSpan.FromSeconds(7);
      shift.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(0,1,speed){RepeatBehavior=RepeatBehavior.Forever});
      shift.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(0,.65,speed){RepeatBehavior=RepeatBehavior.Forever});
    }
    var layers=new Grid{IsHitTestVisible=false};
-   foreach(int width in new[]{10,6,3})
+   foreach(int width in new[]{12,6,2})
      layers.Children.Add(new Border{BorderBrush=gradient,BorderThickness=new Thickness(width),
-       CornerRadius=new CornerRadius(14),Opacity=width==3?.92:width==6?.24:.09});
+       CornerRadius=new CornerRadius(14),Opacity=width==2?.9:width==6?.16:.06});
+   var glow=new RadialGradientBrush();
+   glow.GradientStops.Add(new GradientStop(Color.FromArgb(60,98,230,255),0));
+   glow.GradientStops.Add(new GradientStop(Color.FromArgb(26,126,171,255),.45));
+   glow.GradientStops.Add(new GradientStop(Color.FromArgb(0,180,143,255),1));
+   glow.Freeze();
+   edgeFx=new Canvas{Visibility=Visibility.Collapsed};
+   edgeHalo=new Ellipse{Width=104,Height=104,Fill=glow};
+   edgeFx.Children.Add(edgeHalo);
+   edgeTrail=new Ellipse[4];edgeTrailPos=new Point[4];
+   for(int i=0;i<edgeTrail.Length;i++){
+     var dot=new Ellipse{Width=34-i*7,Height=34-i*7,Fill=glow};
+     edgeTrail[i]=dot;edgeFx.Children.Add(dot);
+   }
+   layers.Children.Add(edgeFx);
    edge=new Window{WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,
      WindowStartupLocation=WindowStartupLocation.Manual,Left=0,Top=0,
      Width=SystemParameters.PrimaryScreenWidth,Height=SystemParameters.PrimaryScreenHeight,
@@ -60,7 +128,13 @@ class Bar {
    const int extendedStyle=-20, transparent=0x20,toolWindow=0x80,noActivate=0x08000000;
    SetWindowLong(handle,extendedStyle,GetWindowLong(handle,extendedStyle)|transparent|toolWindow|noActivate);
    SetWindowDisplayAffinity(handle,0x11);
+   edge.Closed+=(s,e)=>{if(ReferenceEquals(edge,s)){edge=null;StopEdgeMotion();}};
    edge.Show();
+   if(animate){
+     edgeDown=(GetAsyncKeyState(1)&0x8000)!=0;
+     edgeTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(16)};
+     edgeTimer.Tick+=EdgeTick;edgeTimer.Start();
+   }
  }
  static Window w;
  static TextBox input;
