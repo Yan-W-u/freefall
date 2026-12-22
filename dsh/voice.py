@@ -1,3 +1,4 @@
+import os
 import sys
 import threading
 from pathlib import Path
@@ -6,7 +7,10 @@ import numpy as np
 import sherpa_onnx
 
 
-def load_model():
+def load_model(engine="sensevoice", spec="qwen3-asr:0.6b"):
+    if engine == "qwen3":
+        from qwen_asr import QwenTranscription
+        return QwenTranscription(spec)
     folder = Path(sys.prefix) / "sensevoice"
     return sherpa_onnx.OfflineRecognizer.from_sense_voice(
         model=str(folder / "model.int8.onnx"),
@@ -16,6 +20,8 @@ def load_model():
 
 
 def decode(model, samples, rate):
+    if hasattr(model, "decode"):
+        return model.decode(samples, rate).strip()
     stream = model.create_stream()
     stream.accept_waveform(rate, samples)
     model.decode_stream(stream)
@@ -127,7 +133,26 @@ def capture(device, stop, pending):
 
 
 def main():
+    import argparse
     import queue
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--engine", choices=("sensevoice", "qwen3"),
+                        default=os.environ.get("FREEFALL_ASR_ENGINE", "sensevoice"))
+    parser.add_argument("--model", default=os.environ.get("FREEFALL_ASR_MODEL", "qwen3-asr:0.6b"))
+    parser.add_argument("--install", metavar="SPEC",
+                        help="download and verify a Qwen3-ASR model, then exit")
+    args = parser.parse_args()
+    if args.install:
+        from qwen_asr import install_cli
+        install_cli(args.install)
+        return
+    try:
+        model = load_model(args.engine, args.model)
+    except Exception as exc:
+        print("error " + (str(exc) or "语音模型加载失败"), flush=True)
+        return
+
     requests = queue.Queue()
     stop = threading.Event()
 
@@ -142,7 +167,6 @@ def main():
         requests.put(None)
 
     threading.Thread(target=commands, daemon=True).start()
-    model = load_model()
     while True:
         device = requests.get()
         if device is None:

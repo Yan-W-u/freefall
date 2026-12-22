@@ -23,6 +23,8 @@
     "bar.js",
     "Bar.cs",
     "voice.py",
+    "qwen_asr.py",
+    "LICENSES",
     "Bar.xaml",
     "FreefallBar.exe",
     "freefall.ico",

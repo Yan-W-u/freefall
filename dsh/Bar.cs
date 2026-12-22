@@ -12,6 +12,7 @@ using System.Windows.Markup;
 using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using System.Speech.Recognition;
+using System.Speech.Synthesis;
 using System.Globalization;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -147,6 +148,11 @@ class Bar {
  static bool voiceBusy;
  static bool online;
  static string selectedDevice;
+ static string selectedEngine="sensevoice";
+ static string selectedModel="qwen3-asr:0.6b";
+ static string voiceStartupError;
+ static SpeechSynthesizer voiceReader;
+ static bool speakReplies=Environment.GetEnvironmentVariable("FREEFALL_SPEAK_REPLIES")=="1";
  static int recordingId;
  static bool finishing;
  static readonly System.Windows.Threading.DispatcherTimer limit =
@@ -165,6 +171,14 @@ class Bar {
    message.Text=text;
    Visible("Detail",!String.IsNullOrWhiteSpace(text));
    Visible("Choices",ask);
+ }
+ static void Speak(string text){
+   if(!speakReplies || String.IsNullOrWhiteSpace(text) || text.StartsWith("已停止"))return;
+   try {
+     if(voiceReader==null)voiceReader=new SpeechSynthesizer();
+     voiceReader.SpeakAsyncCancelAll();
+     voiceReader.SpeakAsync(text);
+   } catch {}
  }
  static void EndVoice(){
    lock(voiceLock){
@@ -267,6 +281,7 @@ class Bar {
    }
  }
  static System.Diagnostics.Process recognizer;
+ static System.Diagnostics.Process qwenInstaller;
  static bool useWindows, listening;
  static void ReleaseRecognizer(){
    var worker=recognizer;
@@ -287,7 +302,10 @@ class Bar {
    input.ScrollToEnd();
  }
  static void VoiceResponse(string line){
-   if(!listening)return;
+   if(!listening){
+     if(line.StartsWith("error ")){voiceStartupError=line.Substring(6);Tell(voiceStartupError);}
+     return;
+   }
    int level;
    if(line.StartsWith("level ") && int.TryParse(line.Substring(6),out level)){
      Tell("正在听  "+new string('▮',level)+new string('·',10-level)+"   再点停止 · 最长 5 分钟");
@@ -309,9 +327,12 @@ class Bar {
  }
  static void WarmVoice(){
    if(recognizer!=null || online || useWindows)return;
+   voiceStartupError=null;
    var dir=AppDomain.CurrentDomain.BaseDirectory;
    var python=Path.GetFullPath(Path.Combine(dir,@"..\.venv\Scripts\python.exe"));
-   var start=new System.Diagnostics.ProcessStartInfo(python,"-X utf8 -u voice.py"){
+   var voiceArgs="-X utf8 -u voice.py";
+   if(selectedEngine=="qwen3")voiceArgs+=" --engine qwen3 --model "+selectedModel;
+   var start=new System.Diagnostics.ProcessStartInfo(python,voiceArgs){
      WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,
      RedirectStandardInput=true,RedirectStandardOutput=true,StandardOutputEncoding=Encoding.UTF8
    };
@@ -348,17 +369,42 @@ class Bar {
      ReleaseRecognizer();
      voiceBusy=false;
      mic.Content="\uE720";
-     Tell("录音启动失败："+e.Message);
+     Tell("录音启动失败："+(String.IsNullOrWhiteSpace(voiceStartupError)?e.Message:voiceStartupError));
    }
+ }
+ static void InstallQwen(string spec){
+   if(qwenInstaller!=null && !qwenInstaller.HasExited){Tell("Qwen3-ASR 模型正在下载中…");return;}
+   var dir=AppDomain.CurrentDomain.BaseDirectory;
+   var python=Path.GetFullPath(Path.Combine(dir,@"..\.venv\Scripts\python.exe"));
+   var start=new System.Diagnostics.ProcessStartInfo(python,"-X utf8 -u voice.py --install "+spec){
+     WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,
+     RedirectStandardOutput=true,RedirectStandardError=true,
+     StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
+   };
+   try{
+     var worker=System.Diagnostics.Process.Start(start);
+     qwenInstaller=worker;
+     Tell("开始下载 "+spec+"，完成后右键麦克风选择 Qwen3-ASR");
+     worker.OutputDataReceived+=(sender,e)=>w.Dispatcher.BeginInvoke(new Action(()=>{
+       if(worker!=qwenInstaller)return;
+       if(e.Data!=null)Tell(e.Data);
+       else { qwenInstaller=null; Tell("模型下载结束；如未成功可重新下载"); }
+     }));
+     worker.ErrorDataReceived+=(sender,e)=>w.Dispatcher.BeginInvoke(new Action(()=>{
+       if(worker==qwenInstaller && e.Data!=null)Tell("下载错误："+e.Data);
+     }));
+     worker.BeginOutputReadLine();worker.BeginErrorReadLine();
+   }catch(Exception e){Tell("模型下载启动失败："+e.Message);}
  }
  static void VoiceMenu(){
    var menu=new ContextMenu();
    Action<string,string,bool> add=(label,device,remote)=>{
-     var item=new MenuItem{Header=label,IsChecked=!useWindows && selectedDevice==device && online==remote};
+     var item=new MenuItem{Header=label,IsChecked=!useWindows && selectedEngine=="sensevoice" && selectedDevice==device && online==remote};
      item.Click+=(sender,e)=>{
-       EndMic();
+       EndMic();ReleaseRecognizer();
        useWindows=false;
        selectedDevice=device;
+       selectedEngine="sensevoice";
        online=remote;
        Tell(label+" · 点击麦克风开始");
      };
@@ -368,6 +414,28 @@ class Bar {
    var devices=Devices();
    foreach(var device in devices)add("SenseVoice · "+device,device,false);
    foreach(var device in devices)add("在线转写（发送录音） · "+device,device,true);
+   var qwenDevice=selectedDevice??"系统默认麦克风";
+   Action<string> addQwen=(spec)=>{
+     var label=spec.EndsWith("1.7b")?"Qwen3-ASR 1.7B":"Qwen3-ASR 0.6B";
+     var item=new MenuItem{Header=label+" · "+qwenDevice,IsChecked=!useWindows && !online && selectedEngine=="qwen3" && selectedModel==spec};
+     item.Click+=(sender,e)=>{
+       EndMic();ReleaseRecognizer();
+       useWindows=false;online=false;
+       selectedEngine="qwen3";selectedModel=spec;
+       Tell(label+" · 点击麦克风开始");
+     };
+     menu.Items.Add(item);
+   };
+   addQwen("qwen3-asr:0.6b");addQwen("qwen3-asr:1.7b");
+   var install06=new MenuItem{Header="下载 Qwen3-ASR 0.6B 模型"};
+   install06.Click+=(sender,e)=>InstallQwen("qwen3-asr:0.6b");
+   menu.Items.Add(install06);
+   var install17=new MenuItem{Header="下载 Qwen3-ASR 1.7B 模型"};
+   install17.Click+=(sender,e)=>InstallQwen("qwen3-asr:1.7b");
+   menu.Items.Add(install17);
+   var speak=new MenuItem{Header="朗读回复",IsChecked=speakReplies};
+   speak.Click+=(sender,e)=>{speakReplies=!speakReplies;Tell(speakReplies?"已开启朗读回复":"已关闭朗读回复");};
+   menu.Items.Add(speak);
    var legacy=new MenuItem{Header="Windows 听写 · 系统默认麦克风",IsChecked=useWindows};
    legacy.Click+=(sender,e)=>{
      EndMic();
@@ -460,6 +528,7 @@ class Bar {
    } catch(Exception e) { voiceBusy=false;voiceProc=null;mic.Content="\uE720";Tell("录音启动失败："+e.Message+"（需要 ffmpeg 和 Windows 麦克风权限）"); }
  } static void Hide(){
    EndMic();Tell("");guideConsent=null;drive=true;mode.Content="控制 ⇄";localDrive=false;
+   try { if(voiceReader!=null)voiceReader.SpeakAsyncCancelAll(); } catch {}
    ReleaseRecognizer();
    w.Hide();
  }
@@ -527,6 +596,7 @@ class Bar {
    if(s.action=="result"){
      if(!running && was && !s.retry && s.result!="已停止")input.Clear();
      Tell(s.result);
+     Speak(s.result);
    }
    if(s.id!=0)Send(new {action="shown",id=s.id,visible=w.IsVisible,active=w.IsActive,focused=input.IsKeyboardFocused});
  }
@@ -555,7 +625,7 @@ class Bar {
    selectedDevice=Environment.GetEnvironmentVariable("FREEFALL_AUDIO_DEVICE");
    if(String.IsNullOrWhiteSpace(selectedDevice))selectedDevice=null;
    limit.Tick+=(s,e)=>StopListening();
-   mic.ToolTip="SenseVoice 中文听写 · 右键选择麦克风和转写方式";
+   mic.ToolTip="SenseVoice / Qwen3-ASR 中文听写 · 右键选择麦克风和转写方式";
    mic.PreviewMouseRightButtonUp+=(s,e)=>{e.Handled=true;VoiceMenu();};
    mic.Click+=(s,e)=>Dictate();
    mode.Click+=(s,e)=>{guideConsent=null;drive=!drive;mode.Content=drive?"控制 ⇄":"指导 ⇄";Tell("");input.Focus();};
@@ -568,7 +638,7 @@ class Bar {
    new Thread(()=>{
     string line;
     while((line=Console.ReadLine())!=null){string data=line;w.Dispatcher.BeginInvoke(new Action(()=>Receive(data)));}
-    w.Dispatcher.BeginInvoke(new Action(()=>{closing=true;DisplayEdge(false);EndMic();ReleaseRecognizer();app.Shutdown();}));
+    w.Dispatcher.BeginInvoke(new Action(()=>{closing=true;DisplayEdge(false);EndMic();try{if(voiceReader!=null){voiceReader.SpeakAsyncCancelAll();voiceReader.Dispose();voiceReader=null;}}catch{}ReleaseRecognizer();app.Shutdown();}));
    }){IsBackground=true}.Start();
    app.Run();
  }
