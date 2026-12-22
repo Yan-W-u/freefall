@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Freefall desktop control",
+    "description": "Starts the local Freefall brain, exposes its nine MCP tools, and opens the Windows desktop client on demand. Tools can observe the screen, run tasks, act through the safety gate, ask decisions, and stop work.",
+    "detail": "docs/DETAIL.md"
+  }
+}

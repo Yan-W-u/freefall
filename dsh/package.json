@@ -1,0 +1,45 @@
+{
+  "name": "dsh-freefall-adapter",
+  "version": "0.3.0-dsh.4",
+  "description": "DeepSeek Harness adapter for Freefall: launches the local brain, registers MCP tools, and opens the Windows client on demand.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "model.js",
+    "bar.js",
+    "Bar.cs",
+    "voice.py",
+    "Bar.xaml",
+    "FreefallBar.exe",
+    "freefall.ico",
+    "make-icon.py",
+    "build-bar.ps1"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

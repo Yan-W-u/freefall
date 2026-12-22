@@ -106,6 +106,8 @@ class Bridge:
             if "value" in response:
                 await self.close()
                 return response["value"]
+        if os.getenv("FREEFALL_DSH_SESSION") == "1":
+            raise ValueError("请先在 DSH 的 Freefall 面板开启对话控制，再调用工具。")
         if not self.local:
             self.local = Session(load_config())
         return await self.local.call(op, **args)

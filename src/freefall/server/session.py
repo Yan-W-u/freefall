@@ -1441,7 +1441,7 @@ class Session:
         brain's own config allows it, and every client can withhold it."""
         if asked is not True:
             return False
-        return self.owner or getattr(self.cfg, "drive_allowed", False) is True
+        return self.owner or getattr(self.cfg, "drive_allowed", False) is True or (asked is True and getattr(self.cfg, "dsh_drive", False) is True and isinstance(getattr(self, "owner_proof", None), str))
 
     async def live_start(self, provider=None, speak=False):
         from ..live import LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend

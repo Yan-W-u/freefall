@@ -1548,6 +1548,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--drive-allowed", action="store_true", help="allow explicit drive consent from local clients (DSH adapter)")
     for key in ("provider", "decider", "stt", "config"):
         serve.add_argument("--" + key)
     serve.add_argument(
@@ -1807,6 +1808,9 @@ def cmd_serve(args):
     from .server import serve
 
     cfg = _config_from_args(args)
+    if getattr(args, "drive_allowed", False):
+        cfg.drive_allowed = True
+        cfg.dsh_drive = True
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
     if getattr(args, "only_named_hosted", False):

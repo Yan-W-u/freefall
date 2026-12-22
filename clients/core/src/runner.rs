@@ -18,6 +18,7 @@ use crate::disclosure;
 use crate::fakes;
 use crate::owner;
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
+use crate::safety::ConfirmPolicy;
 use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
 use crate::session::{ANOTHER_FREEFALL, Client, ClientConfig, UserMonitor};
 use crate::transport::{Transport, WsTransport};
@@ -28,6 +29,7 @@ pub struct Args {
     pub text: Option<String>,
     pub mode: Mode,
     pub private: Option<String>,
+    pub wait_mcp: bool,
     pub fake: bool,
     pub seconds: u64,
     /// Accept the recipients the run names without being asked (real runs
@@ -41,6 +43,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         text: None,
         mode: Mode::DryRun,
         private: None,
+        wait_mcp: false,
         fake: false,
         seconds: 30,
         yes: false,
@@ -54,13 +57,17 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
+            "--wait-mcp" => a.wait_mcp = true,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    // TODO(drive): drive stays refused until (1) a consent flow exists and
+    if a.wait_mcp && (!a.yes || a.text.is_some()) {
+        return Err("--wait-mcp requires --yes and no --text".into());
+    }
+    // Drive still needs explicit consent and Windows testing of
     // (2) the drive fixes from the #55 review have run on a real Windows
     // desktop: held keys left out of the modifier guard and released on Esc
     // twice, takeover, a cut-short SendInput and exit (plan::Held,
@@ -68,11 +75,11 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     // (Client::poll_user before every command); drive points and keys
     // refused outside the target in Private mode (keys::require_on_target).
     // All are built and tested with fakes; none has run on Windows yet.
-    if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
-    }
     // Background acts only on a bound app, and only --private binds one: a full
     // screen session would answer every acting line with no_target_app (#1155).
+    if a.mode == Mode::Drive && !a.yes {
+        return Err("drive mode needs explicit consent: pass --yes after reviewing what is shared".into());
+    }
     if a.mode == Mode::Background && a.private.is_none() {
         return Err("background mode acts on one app: add --private APP, for example --private notepad".into());
     }
@@ -82,7 +89,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT | --wait-mcp] [--mode dry-run|background|drive|guide] [--private NAME] [--seconds N] [--yes]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -215,6 +222,11 @@ pub fn run_with_output(
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
+    // --yes is the explicit receiver disclosure consent; risky confirmations
+    // remain denied for headless clients unless a future DSH-specific bridge
+    // supplies a per-action approval decision.
+    cfg.drive_consent = a.yes && matches!(a.mode, Mode::Drive);
+    cfg.confirm = if a.yes { ConfirmPolicy::Approve } else { ConfirmPolicy::Deny };
     if let Some(name) = &a.private {
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
@@ -248,7 +260,7 @@ pub fn run_with_output(
     // Start menu check) only checks the connection and sends no frame. The
     // binaries give such a run the fake backends, so no screen backend (on
     // Wayland, the screen-share dialog) is even opened.
-    let Some(text) = &a.text else {
+    if a.text.is_none() && !a.wait_mcp {
         output(NO_SCREEN_SENT.into());
         return Ok(());
     };
@@ -268,7 +280,11 @@ pub fn run_with_output(
         // no trace: the run exited 0 with nothing on screen (#793).
         output("first capture sent no frame".into());
     }
-    c.send_text(text)?;
+    if let Some(text) = &a.text {
+        c.send_text(text)?;
+    } else {
+        output("Waiting for DSH MCP task".into());
+    }
     let start = Instant::now();
     let outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed());
     // Exit: let go of anything the agent still holds (the Drop does it too,
@@ -758,6 +774,9 @@ mod tests {
             (Mode::DryRun, true, DEFAULT_BRAIN_URL)
         );
         assert!(parse_args(&s(&["--text", "  "])).is_err());
+        // DSH/Windows adapter: --yes is the explicit consent for drive mode.
+        assert!(parse_args(&s(&["--text", "hi", "--mode", "drive", "--yes"])).is_ok());
+        assert!(parse_args(&s(&["--mode", "drive", "--yes"])).is_ok());
         assert!(parse_args(&s(&["--mode", "drive"])).is_err());
         assert!(
             parse_args(&s(&["--mode", "background"]))

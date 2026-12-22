@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Freefall 桌面控制",
+    "description": "启动本地 Freefall brain，注册九个 MCP 工具，并按需打开 Windows 桌面客户端。工具可以看屏、执行任务、经安全门控操作、询问决策与停止任务。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -221,6 +221,7 @@ fn xvfb_end_to_end() {
             text: Some("show me a dry run".into()),
             mode: Mode::DryRun,
             private: Some("freefall-fixture".into()),
+            wait_mcp: false,
             fake: false,
             seconds: 20,
             yes: false,
