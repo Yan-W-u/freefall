@@ -255,10 +255,7 @@ impl<'a> TypingWatch<'a> {
         }
     }
 
-    /// Ok while typing may go on. The window in front is taken at the first
-    /// check, after the line's first character, so a click earlier in the
-    /// same batch may still bring a window forward.
-    pub fn check(&mut self, held: &Held) -> Result<(), String> {
+    fn check_input(&self, held: &Held) -> Result<(), String> {
         let input = (self.user_input)();
         if input == u64::MAX {
             return Err("interrupted: the input hooks are lost".into());
@@ -266,8 +263,30 @@ impl<'a> TypingWatch<'a> {
         if input != self.input_at_start {
             return Err("interrupted: user input while typing".into());
         }
-        (self.modifiers)(held)?;
-        let now = (self.front)();
+        (self.modifiers)(held)
+    }
+
+    /// Ok while typing may go on. The window in front is taken at the first
+    /// check, after the line's first character, so a click earlier in the
+    /// same batch may still bring a window forward.
+    pub fn check(&mut self, held: &Held) -> Result<(), String> {
+        self.check_input(held)?;
+        let mut now = (self.front)();
+        if now == 0 {
+            // No foreground during a shell switch: wait at most 200 ms,
+            // rechecking input, modifiers and hooks; never send to unknown.
+            for _ in 0..20 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                self.check_input(held)?;
+                now = (self.front)();
+                if now != 0 {
+                    break;
+                }
+            }
+            if now == 0 {
+                return Err("off_target_window: no foreground window while typing".into());
+            }
+        }
         if !(self.on_target)(now) {
             return Err("off_target_window: the target app is no longer in front".into());
         }
@@ -1201,6 +1220,43 @@ mod tests {
         assert!(w.check(&held).is_ok());
         front.set(101); // still the target app, but another of its windows
         assert!(w.check(&held).unwrap_err().contains("another window"));
+    }
+
+    #[test]
+    fn a_null_foreground_waits_briefly_then_recovers_or_stops() {
+        use std::cell::Cell;
+        let modifiers = |_: &Held| Ok(());
+        let held = Held::default();
+
+        // Transient null: the real window appears during the wait.
+        let reads = Cell::new(0);
+        let front = || {
+            let n = reads.get();
+            reads.set(n + 1);
+            if n == 0 { 0 } else { 100 }
+        };
+        let mut watch = TypingWatch::new(&|| 0u64, &modifiers, &front, &|_| true);
+        assert!(watch.check(&held).is_ok());
+        assert!(watch.check(&held).is_ok());
+
+        // Persistent null stops safely.
+        let mut watch = TypingWatch::new(&|| 0u64, &modifiers, &|| 0, &|_| true);
+        assert!(watch.check(&held).unwrap_err().contains("no foreground"));
+
+        // A takeover during the wait is noticed before the next send.
+        let input = Cell::new(0u64);
+        let reads = Cell::new(0);
+        let front = || {
+            let n = reads.get();
+            reads.set(n + 1);
+            if n >= 1 {
+                input.set(1);
+            }
+            0
+        };
+        let user_input = || input.get();
+        let mut watch = TypingWatch::new(&user_input, &modifiers, &front, &|_| true);
+        assert!(watch.check(&held).unwrap_err().starts_with("interrupted"));
     }
 
     #[test]

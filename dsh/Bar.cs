@@ -429,7 +429,7 @@ class Bar {
    Send(new {action="run",mode=drive?"drive":"guide",text=input.Text,consent=true,drive=drive,destination=destination});
  }
  static void Stop(){Send(new {action="stop"});}
- public class State { public int id{get;set;} public string mode{get;set;} public string destination{get;set;} public string model{get;set;} public string result{get;set;} public string state{get;set;} public string action{get;set;} public string draft{get;set;} public bool voice{get;set;} }
+ public class State { public int id{get;set;} public string mode{get;set;} public string destination{get;set;} public string model{get;set;} public string result{get;set;} public string state{get;set;} public string action{get;set;} public string draft{get;set;} public bool voice{get;set;} public bool retry{get;set;} }
  static double left;
  static void Receive(string line){
    var s=js.Deserialize<State>(line);
@@ -451,7 +451,7 @@ class Bar {
      if(!running&&s.voice)Dictate();
    }
    if(s.action=="result"){
-     if(!running && was && s.result!="已停止")input.Clear();
+     if(!running && was && !s.retry && s.result!="已停止")input.Clear();
      Tell(s.result);
    }
    if(s.id!=0)Send(new {action="shown",id=s.id,visible=w.IsVisible,active=w.IsActive,focused=input.IsKeyboardFocused});
