@@ -7,6 +7,7 @@ import path from 'node:path'
 import { settings, publicRoute, configure, json, bridge, transcribe } from './model.js'
 import { createBrainManager } from './brain.js'
 import { detectFirstStep } from './prefix.js'
+import { createLiveActions, isOnlyLiveStep } from './live-actions.js'
 
 export const inject = ['webServer', 'connection', 'llm', 'credentials', 'agentDefaultModel', 'attachments']
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -18,6 +19,7 @@ export function apply(ctx, config = {}) {
   const exe = config.clientPath || path.join(root, 'clients/target/release/freefall-windows.exe')
   let session, busy = false, disposed = false, output = '', error = ''
   let bar, cancelled = false, preparation = 0
+  const live = createLiveActions({notify: result => { void bar?.publish('live',{result}) }})
   // The native WPF bar has no browser cookie. This per-launch token authorizes
   // only its loopback voice POST; browser callers still pass connection checks.
   const voiceToken = randomBytes(32).toString('hex')
@@ -63,6 +65,14 @@ export function apply(ctx, config = {}) {
     }
     if (cancelled) return
     if (disposed) throw Error('插件已退出')
+    const performed = !check && mode === 'drive' ? await live.take(body.voiceId,text) : null
+    if (cancelled || disposed) return
+    if (performed && isOnlyLiveStep(text,performed)) {
+      output = 'say: 已完成：' + performed
+      error = ''
+      await bar?.publish('result')
+      return
+    }
     const s = session = { state: '启动中', mode:check?'dry-run':mode, route: publicRoute(route) }
     output = error = ''
     void bar?.publish()
@@ -77,7 +87,9 @@ export function apply(ctx, config = {}) {
         args.push('--yes','--seconds',body.wait ? '300' : '120')
         if (app) args.push('--private',app)
         if (body.wait) args.push('--wait-mcp')
-        else args.push('--text',text)
+        else {
+          args.push('--text',performed ? text + '\n语音期间已执行第一步：' + performed + '。请继续后续步骤，避免重复执行已完成的步骤。' : text)
+        }
       }
       s.client = spawn(exe, args, { cwd: root, windowsHide: true, env: { ...env, FREEFALL_OWNER_TOKEN: w.ownerToken }, stdio: ['ignore','pipe','pipe'] })
       s.client.stdout.on('data', log)
@@ -125,6 +137,7 @@ export function apply(ctx, config = {}) {
       return bar.show(body)
     }
     if (body.action === 'stop') {
+      live.end()
       cancelled = true
       preparation++
       if (session) { error = '已停止'; close(session) }
@@ -142,7 +155,10 @@ export function apply(ctx, config = {}) {
       await bar?.publish()
     } finally { busy = false }
   }
-  if (config.desktopBar && process.platform === 'win32') bar = desktopBar(status,dispatch,{port:ctx.webServer.port,voiceToken})
+  if (config.desktopBar && process.platform === 'win32') bar = desktopBar(status,dispatch,{
+    port:ctx.webServer.port,voiceToken,
+    onVoiceEvent: body => { if (body.action === 'voice-partial') live.partial(body); else live.end() }
+  })
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: '/api/dsh-freefall/control',
     async handler(req,res) {
@@ -170,5 +186,5 @@ export function apply(ctx, config = {}) {
       }
     }
   }))
-  ctx.effect(() => () => { disposed = true; preparation++; bar?.close(); close(session); void brains.stop() })
+  ctx.effect(() => () => { disposed = true; preparation++; live.end(); bar?.close(); close(session); void brains.stop() })
 }

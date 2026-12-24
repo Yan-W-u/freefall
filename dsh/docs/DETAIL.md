@@ -15,3 +15,10 @@
 DSH Custom 桌面配置通过链接加载 G:/dot/freefall/dsh。请保留仓库、.venv 和 clients/target/release/freefall-windows.exe。构建命令为 cargo build --release --manifest-path clients/windows/Cargo.toml。服务按任务启动，监听 127.0.0.1 的 8767 端口。修改端口时同步更新 cordis.patch.yml 中的 brainPort 和 FREEFALL_PORT。插件更新后从应用菜单退出再启动 DSH Custom。
 
 在仓库根目录执行 node dsh/smoke.mjs 可检查握手和模拟凭据切换。node dsh/integration.mjs 用模拟画面和本机测试模型验证任务、MCP、默认接口和自定义接口。
+# 语音期间的本地执行
+
+在悬浮条选择控制模式并开始本机 SenseVoice 或 Qwen3-ASR 听写后，明确的打开应用或上下翻页指令会在短暂停留后执行。无需停止录音或提交。支持微信、记事本、计算器、Edge、Chrome 和 VS Code，应用需已安装。翻页作用于呼出悬浮条前的窗口。
+
+指导模式只听写。语音修正会取消尚未执行的动作。删除、发送、付款等操作和其余任务仍需提交并确认。在线转写和录完后识别的方式无法在说话期间执行。Windows 听写在识别出高置信度语句时可触发上述动作。
+
+修改悬浮条后运行 `dsh/build-bar.ps1`。新版输出 `FreefallBar.Live.exe`，重载 DSH 插件后生效。

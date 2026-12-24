@@ -24,6 +24,7 @@ class Bar {
  [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
  [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr hwnd,uint flags);
  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+ [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
  // The transparent layered window lets pointer input pass through its entire surface.
  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr handle,int index);
@@ -188,6 +189,7 @@ class Bar {
    }
  }
  static void EndMic(){
+   EndLiveVoice();
    limit.Stop();
    finishing=false;
    recordingId++;
@@ -235,6 +237,7 @@ class Bar {
  }
  static void StopListening(){
    if(speech==null || finishing)return;
+   EndLiveVoice();
    finishing=true;
    limit.Stop();
    Tell("正在整理文字…");
@@ -259,10 +262,12 @@ class Bar {
        if(engine!=speech || running)return;
        recognized=true;
        InsertVoice(e.Result.Text);
+       if(e.Result.Confidence>=0.8)LivePartial(e.Result.Text);
      }));
      engine.RecognizeCompleted+=(sender,e)=>w.Dispatcher.BeginInvoke(new Action(()=>{
        if(engine!=speech)return;
        limit.Stop();
+       EndLiveVoice();
        speech=null;
        finishing=false;
        engine.Dispose();
@@ -274,6 +279,7 @@ class Bar {
      Tell("正在听 · 系统默认麦克风");
      mic.Content="\uE71A";
      engine.RecognizeAsync(RecognizeMode.Multiple);
+     if(fixture==null)BeginLiveVoice();
      limit.Start();
    } catch(Exception e){
      EndMic();
@@ -292,6 +298,25 @@ class Bar {
  }
  static string voiceDraft,voiceExpected;
  static bool prewarmed;
+ static int voiceSequence,activeVoiceId,lastVoiceId;
+ static string liveNotice;
+ static void BeginLiveVoice(){
+   EndLiveVoice();
+   liveNotice=null;
+   lastVoiceId=++voiceSequence;
+   activeVoiceId=drive?lastVoiceId:0;
+ }
+ static void EndLiveVoice(){
+   if(activeVoiceId==0)return;
+   Send(new {action="voice-end",id=activeVoiceId});
+   activeVoiceId=0;
+ }
+ static void LivePartial(string partial){
+   if(activeVoiceId==0||!drive||running||pending)return;
+   uint pid=0;GetWindowThreadProcessId(previous,out pid);
+   Send(new {action="voice-partial",id=activeVoiceId,text=partial,drive=true,
+     window=previous.ToInt64().ToString(),pid=pid.ToString(),bar=hwnd.ToInt64().ToString()});
+ }
  static string FirstStep(string partial){
    var text=(partial??"").Trim();
    if(text.Length<3 || Regex.IsMatch(text,"删除|删掉|发送|发出去|付款|支付|转账|清空|格式化|卸载|关机|重启|不要|别|算了|取消|停止"))return null;
@@ -317,19 +342,21 @@ class Bar {
    }
    int level;
    if(line.StartsWith("level ") && int.TryParse(line.Substring(6),out level)){
-     Tell("正在听  "+new string('▮',level)+new string('·',10-level)+"   再点停止");
+     Tell(liveNotice??("正在听  "+new string('▮',level)+new string('·',10-level)+"   再点停止"));
    } else if(line.StartsWith("partial ")){
      var partial=line.Substring(8);
      PreviewVoice(partial);
+     if(input.Text==voiceExpected)LivePartial(partial);
      if(!prewarmed && partial.Trim().Length>=3 && input.Text==voiceExpected){
        prewarmed=true;
        Send(new {action="prewarm",text=partial});
      }
      var step=FirstStep(partial);
-     if(step!=null && input.Text==voiceExpected)Tell("已听懂第一步："+step+" · 继续说…");
+     if(step!=null && input.Text==voiceExpected && liveNotice==null)Tell("识别到第一步："+step+" · 继续说…");
    } else if(line=="decoding"){
      Tell("正在识别…");
    } else if(line.StartsWith("text ") || line.StartsWith("error ")){
+     EndLiveVoice();
      listening=false;
      voiceBusy=false;
      mic.Content="\uE720";
@@ -379,7 +406,8 @@ class Bar {
      var bytes=Encoding.UTF8.GetBytes(command+"\n");
      recognizer.StandardInput.BaseStream.Write(bytes,0,bytes.Length);
      recognizer.StandardInput.BaseStream.Flush();
-     Tell(listening?"正在识别…":"正在准备麦克风，请等音量条出现…");
+     if(listening)EndLiveVoice();else BeginLiveVoice();
+     Tell(listening?"正在识别…":drive?"正在准备麦克风 · 控制模式可自动打开应用或翻页":"正在准备麦克风 · 指导模式只听写");
      listening=voiceBusy=true;
      mic.Content="\uE71A";
    }catch(Exception e){
@@ -586,19 +614,24 @@ class Bar {
    }
    localDrive=drive;Tell("");left=w.Left;pending=true;Refresh();
    if(previous!=IntPtr.Zero)SetForegroundWindow(previous);
-   Send(new {action="run",mode=drive?"drive":"guide",text=input.Text,consent=true,drive=drive,destination=destination});
+   Send(new {action="run",mode=drive?"drive":"guide",text=input.Text,voiceId=lastVoiceId,consent=true,drive=drive,destination=destination});
+   lastVoiceId=0;
  }
  static void Stop(){Send(new {action="stop"});}
  public class State { public int id{get;set;} public string mode{get;set;} public string destination{get;set;} public string model{get;set;} public string result{get;set;} public string state{get;set;} public string action{get;set;} public string draft{get;set;} public bool voice{get;set;} public bool retry{get;set;} }
  static double left;
  static void Receive(string line){
    var s=js.Deserialize<State>(line);
+   if(s.action=="live"){
+     if(activeVoiceId!=0){liveNotice=s.result;Tell(liveNotice??"");}
+     return;
+   }
    if(destination!=s.destination)guideConsent=null;
    if(destination!=s.destination&&confirming)Tell("模型已变更，请重新确认。");
    destination=s.destination;model=s.model;
    bool was=running||pending;
    running=s.state!="空闲";pending=false;
-   if(!running){localDrive=false;drive=true;mode.Content="控制 ⇄";}
+   if(!running && was){localDrive=false;drive=true;mode.Content="控制 ⇄";}
    DisplayEdge((s.state=="执行中" || s.state=="对话控制中") && (s.mode==null?localDrive:s.mode=="drive"));
    if(running&&!was){EndMic();Tell("");left=w.Left;}
    if(!running&&was){w.Left=left;Tell(s.result??"");if(!String.IsNullOrEmpty(s.result))input.SelectAll();}
@@ -621,7 +654,8 @@ class Bar {
    if(msg==0x312){handled=true;if(w.IsVisible&&!running&&!pending)Hide();else Show();}
    return IntPtr.Zero;
  }
- [STAThread] static void Main(){
+ [STAThread] static void Main(string[] args){
+   if(args.Length>0 && args[0]=="--live-action"){Environment.ExitCode=LiveAction.Run(args);return;}
    Console.SetIn(new StreamReader(Console.OpenStandardInput(),Encoding.UTF8));Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});
    var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
    using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Bar.xaml"))) w=(Window)XamlReader.Load(stream);
@@ -645,8 +679,9 @@ class Bar {
    mic.ToolTip="SenseVoice / Qwen3-ASR 中文听写 · 右键选择麦克风和转写方式";
    mic.PreviewMouseRightButtonUp+=(s,e)=>{e.Handled=true;VoiceMenu();};
    mic.Click+=(s,e)=>Dictate();
-   mode.Click+=(s,e)=>{guideConsent=null;drive=!drive;mode.Content=drive?"控制 ⇄":"指导 ⇄";Tell("");input.Focus();};
+   mode.Click+=(s,e)=>{EndLiveVoice();guideConsent=null;drive=!drive;mode.Content=drive?"控制 ⇄":"指导 ⇄";Tell("");input.Focus();};
    mode.Content="控制 ⇄";
+   mode.ToolTip="控制模式听写时会自动打开明确的应用或翻页；指导模式只听写。";
    Find<Button>("Go").Click+=(s,e)=>Submit();
    Find<Button>("Cancel").Click+=(s,e)=>{Tell("");input.Focus();};
    Find<Button>("Accept").Click+=(s,e)=>Start();

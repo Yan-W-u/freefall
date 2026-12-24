@@ -37,7 +37,7 @@ export function desktopBar(status, dispatch, options = {}) {
     if (child || disposed) return
     // Pass the DSH web port and the loopback voice token to the native bar;
     // 8767 is the Freefall brain port and is not the control HTTP endpoint.
-    const p = child = spawn(fileURLToPath(new URL('./FreefallBar.exe',import.meta.url)),[],{
+    const p = child = spawn(fileURLToPath(new URL('./FreefallBar.Live.exe',import.meta.url)),[],{
       windowsHide:true,stdio:['pipe','pipe','ignore'],
       env:{...process.env, FREEFALL_DSH_CONTROL_PORT:String(options.port || 8767), FREEFALL_DSH_VOICE_TOKEN:options.voiceToken || ''}
     })
@@ -55,6 +55,7 @@ export function desktopBar(status, dispatch, options = {}) {
         }
         else if (body.action==='visibility') visible=body.visible
         else if (body.action==='ready') {hotkey=body.hotkey;ready=true;await publish()}
+        else if (['voice-partial','voice-end'].includes(body.action)) options.onVoiceEvent?.(body)
         else if (body.action==='run'||body.action==='stop'||body.action==='prewarm') await dispatch(body)
       } catch (e) { await publish('result',{result:e.message}) }
     })
@@ -65,7 +66,7 @@ export function desktopBar(status, dispatch, options = {}) {
     async show(body) {
       boot()
       for(let i=0; i<40 && !ready; i++) await new Promise(r=>setTimeout(r,75))
-      if(!ready) throw Error('悬浮条未启动，请检查 FreefallBar.exe')
+      if(!ready) throw Error('悬浮条未启动，请检查 FreefallBar.Live.exe')
       const id=++serial
       let timer
       try {
