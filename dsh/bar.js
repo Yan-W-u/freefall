@@ -55,7 +55,7 @@ export function desktopBar(status, dispatch, options = {}) {
         }
         else if (body.action==='visibility') visible=body.visible
         else if (body.action==='ready') {hotkey=body.hotkey;ready=true;await publish()}
-        else if (body.action==='run'||body.action==='stop') await dispatch(body)
+        else if (body.action==='run'||body.action==='stop'||body.action==='prewarm') await dispatch(body)
       } catch (e) { await publish('result',{result:e.message}) }
     })
   }

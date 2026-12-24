@@ -102,7 +102,7 @@ def live(model, blocks, rate, preview):
             text = decode(model, samples[max(base, previous_end, onset - rate // 2) - base:size - base], rate)
             if text:
                 preview(join(text, onset))
-            deadline = time.monotonic() + 0.55
+            deadline = time.monotonic() + 0.35
     return result
 
 

@@ -291,6 +291,15 @@ class Bar {
    try { worker.StandardInput.Close(); } catch(IOException) {}
  }
  static string voiceDraft,voiceExpected;
+ static bool prewarmed;
+ static string FirstStep(string partial){
+   var text=(partial??"").Trim();
+   if(text.Length<3 || Regex.IsMatch(text,"删除|删掉|发送|发出去|付款|支付|转账|清空|格式化|卸载|关机|重启|不要|别|算了|取消|停止"))return null;
+   var open=Regex.Match(text,"^(?:帮我|请|麻烦)?(?:打开|启动|切到|切换到|进入)([^，。；、,.!?！？]{1,24}?)(?:然后|接着|再|[，。；、,.!?！？]|$)");
+   if(open.Success && open.Groups[1].Value.Trim().Length>0)return "打开"+open.Groups[1].Value.Trim();
+   var scroll=Regex.Match(text,"^(?:帮我|请)?(?:往|向)?(上|下)(?:翻|滚动|滑)");
+   return scroll.Success?"往"+scroll.Groups[1].Value+"翻":null;
+ }
  static int voiceStart,voiceLength;
  static void PreviewVoice(string text){
    if(input.Text!=voiceExpected){Tell("输入已修改，已保留你的编辑。");return;}
@@ -310,7 +319,14 @@ class Bar {
    if(line.StartsWith("level ") && int.TryParse(line.Substring(6),out level)){
      Tell("正在听  "+new string('▮',level)+new string('·',10-level)+"   再点停止");
    } else if(line.StartsWith("partial ")){
-     PreviewVoice(line.Substring(8));
+     var partial=line.Substring(8);
+     PreviewVoice(partial);
+     if(!prewarmed && partial.Trim().Length>=3 && input.Text==voiceExpected){
+       prewarmed=true;
+       Send(new {action="prewarm",text=partial});
+     }
+     var step=FirstStep(partial);
+     if(step!=null && input.Text==voiceExpected)Tell("已听懂第一步："+step+" · 继续说…");
    } else if(line=="decoding"){
      Tell("正在识别…");
    } else if(line.StartsWith("text ") || line.StartsWith("error ")){
@@ -355,6 +371,7 @@ class Bar {
    if(recognizer==null)return;
    try {
      if(!listening){
+       prewarmed=false;
        voiceDraft=voiceExpected=input.Text;
        voiceStart=input.SelectionStart;voiceLength=input.SelectionLength;
      }

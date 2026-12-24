@@ -21,6 +21,8 @@
     "icon.svg",
     "model.js",
     "bar.js",
+    "brain.js",
+    "prefix.js",
     "Bar.cs",
     "voice.py",
     "qwen_asr.py",
