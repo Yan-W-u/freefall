@@ -10,6 +10,8 @@
 //! captured or touched. Without `--fake` the OS backends are used once they
 //! exist. A headless client denies every confirmation.
 
+use std::io::BufRead;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::backend::Backends;
@@ -30,6 +32,8 @@ pub struct Args {
     pub mode: Mode,
     pub private: Option<String>,
     pub wait_mcp: bool,
+    /// Keep one brain session open across tasks and read JSON commands on stdin.
+    pub interactive: bool,
     pub fake: bool,
     pub seconds: u64,
     /// Accept the recipients the run names without being asked (real runs
@@ -44,6 +48,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         mode: Mode::DryRun,
         private: None,
         wait_mcp: false,
+        interactive: false,
         fake: false,
         seconds: 30,
         yes: false,
@@ -58,14 +63,18 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--wait-mcp" => a.wait_mcp = true,
+            "--interactive" => a.interactive = true,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
-    if a.wait_mcp && (!a.yes || a.text.is_some()) {
-        return Err("--wait-mcp requires --yes and no --text".into());
+    if a.wait_mcp && (!a.yes || a.text.is_some() || a.interactive) {
+        return Err("--wait-mcp requires --yes and no --text or --interactive".into());
+    }
+    if a.interactive && !a.yes {
+        return Err("interactive mode needs --yes after reviewing what is shared".into());
     }
     // Drive still needs explicit consent and Windows testing of
     // (2) the drive fixes from the #55 review have run on a real Windows
@@ -89,7 +98,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT | --wait-mcp] [--mode dry-run|background|drive|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT | --wait-mcp | --interactive] [--mode dry-run|background|drive|guide] [--private NAME] [--seconds N] [--yes]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -222,6 +231,7 @@ pub fn run_with_output(
     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
     let verified = cfg.owner_token.is_some();
     cfg.mode = a.mode;
+    cfg.interactive = a.interactive;
     // --yes is the explicit receiver disclosure consent; risky confirmations
     // remain denied for headless clients unless a future DSH-specific bridge
     // supplies a per-action approval decision.
@@ -260,7 +270,7 @@ pub fn run_with_output(
     // Start menu check) only checks the connection and sends no frame. The
     // binaries give such a run the fake backends, so no screen backend (on
     // Wayland, the screen-share dialog) is even opened.
-    if a.text.is_none() && !a.wait_mcp {
+    if a.text.is_none() && !a.wait_mcp && !a.interactive {
         output(NO_SCREEN_SENT.into());
         return Ok(());
     };
@@ -270,6 +280,23 @@ pub fn run_with_output(
         let mut recipients = disclosure::recipients(&created, &disclosure::env_base_url);
         recipients.extend(disclosure::brain_recipient(&a.brain));
         gate.check(&recipients, &mut output)?;
+    }
+    if a.interactive {
+        let outcome = run_interactive_session(
+            &mut c,
+            Duration::from_secs(a.seconds.max(10)),
+            a.text.clone(),
+            stdin_receiver(),
+            &mut output,
+        );
+        c.release_input();
+        if c.stopped() {
+            output("stopped: Esc pressed twice".into());
+        }
+        for line in log_lines("log", c.log.drain(..)) {
+            output(line);
+        }
+        return outcome;
     }
     let sent = c.capture_once()?;
     for line in log_lines("capture", c.log.drain(..)) {
@@ -317,6 +344,181 @@ pub fn run_with_output(
         output(line);
     }
     outcome
+}
+
+/// One command from the collaboration host on stdin (`--interactive`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InteractiveCommand {
+    Text(String),
+    Stop,
+    Quit,
+}
+
+pub fn parse_interactive_line(line: &str) -> Option<InteractiveCommand> {
+    let line = line.trim();
+    if line.is_empty() {
+        return None;
+    }
+    if line.starts_with('{') {
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        return match v.get("type").and_then(|t| t.as_str()) {
+            Some("text") => v
+                .get("text")
+                .and_then(|t| t.as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(|t| InteractiveCommand::Text(t.to_string())),
+            Some("stop") => Some(InteractiveCommand::Stop),
+            Some("quit") | Some("close") => Some(InteractiveCommand::Quit),
+            _ => None,
+        };
+    }
+    Some(InteractiveCommand::Text(line.to_string()))
+}
+
+/// Read stdin on a background thread. EOF sends `Quit` so the session never
+/// keeps running (or holding keys) after its parent process exits.
+pub fn stdin_receiver() -> mpsc::Receiver<InteractiveCommand> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if let Some(cmd) = parse_interactive_line(&line) {
+                if tx.send(cmd).is_err() {
+                    return;
+                }
+            }
+        }
+        let _ = tx.send(InteractiveCommand::Quit);
+    });
+    rx
+}
+
+fn set_interactive_busy<F: FnMut(String)>(next: bool, busy: &mut bool, output: &mut F) {
+    if *busy != next {
+        *busy = next;
+        output(if next { "FFSTATE busy" } else { "FFSTATE idle" }.to_string());
+    }
+}
+
+fn send_interactive_text<T: Transport, F: FnMut(String)>(
+    c: &mut Client<T>,
+    text: &str,
+    busy: &mut bool,
+    output: &mut F,
+) -> Result<(), String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(());
+    }
+    if *busy {
+        c.interrupt_task()?;
+    }
+    c.capture_once()?;
+    c.send_text(text)?;
+    set_interactive_busy(true, busy, output);
+    Ok(())
+}
+
+/// Serve a continuous collaboration session over one WebSocket connection.
+/// Tasks that finish return the session to `idle` without closing it; new
+/// text or speech starts the next task, and text while busy interrupts and
+/// steers with the new instruction in the same session context.
+pub fn run_interactive_session<T: Transport, F: FnMut(String)>(
+    c: &mut Client<T>,
+    budget: Duration,
+    initial_text: Option<String>,
+    rx: mpsc::Receiver<InteractiveCommand>,
+    mut output: F,
+) -> Result<(), String> {
+    let start = Instant::now();
+    let mut busy = false;
+    let mut last_said = c.said.len();
+    let mut last_frame = Instant::now()
+        .checked_sub(Duration::from_secs(10))
+        .unwrap_or_else(Instant::now);
+    output("FFSTATE ready".into());
+    if let Some(text) = initial_text.as_deref() {
+        send_interactive_text(c, text, &mut busy, &mut output)?;
+    }
+    loop {
+        if start.elapsed() >= budget {
+            let _ = c.release_input();
+            output("FFSTATE closed".into());
+            return Ok(());
+        }
+        if c.stopped() {
+            let _ = c.release_input();
+            output("stopped: Esc pressed twice".into());
+            output("FFSTATE closed".into());
+            return Ok(());
+        }
+        for cmd in rx.try_iter() {
+            match cmd {
+                InteractiveCommand::Text(text) => {
+                    send_interactive_text(c, &text, &mut busy, &mut output)?
+                }
+                InteractiveCommand::Stop => {
+                    c.interrupt_task()?;
+                    set_interactive_busy(false, &mut busy, &mut output);
+                }
+                InteractiveCommand::Quit => {
+                    let _ = c.release_input();
+                    output("FFSTATE closed".into());
+                    return Ok(());
+                }
+            }
+        }
+        c.poll_user()?;
+        let left = budget.saturating_sub(start.elapsed()).min(Duration::from_millis(80));
+        if let Some(event) = c.pump(left)? {
+            match event {
+                BrainEvent::TaskUpdated(t) => match t.state.as_str() {
+                    "done" => {
+                        output("FFRESULT done".into());
+                        set_interactive_busy(false, &mut busy, &mut output);
+                    }
+                    "stopped" => {
+                        output("FFRESULT stopped".into());
+                        set_interactive_busy(false, &mut busy, &mut output);
+                    }
+                    _ => {}
+                },
+                BrainEvent::Label(l) if matches!(l.label.as_str(), "Listening" | "Paused") => {
+                    set_interactive_busy(false, &mut busy, &mut output);
+                }
+                BrainEvent::Label(l) if matches!(l.label.as_str(), "Thinking" | "Working") => {
+                    set_interactive_busy(true, &mut busy, &mut output);
+                }
+                BrainEvent::Error(e) => {
+                    if REFUSED_REQUEST.contains(&e.code.as_str()) {
+                        return Err(e.message);
+                    }
+                    output(format!("FFERROR {}: {}", e.code, e.message));
+                }
+                _ => {}
+            }
+        }
+        for s in c.said.iter().skip(last_said) {
+            output(format!("say: {s}"));
+        }
+        last_said = c.said.len();
+        for v in c.overlay_events.drain(..) {
+            if let Ok(text) = serde_json::to_string(&v) {
+                output(format!("FFOVERLAY {text}"));
+            }
+        }
+        let refresh = if busy { Duration::from_millis(900) } else { Duration::from_millis(3000) };
+        if last_frame.elapsed() >= refresh {
+            if let Err(e) = c.capture_once() {
+                output(format!("capture skipped: {e}"));
+            }
+            last_frame = Instant::now();
+        }
+        for line in log_lines("log", c.log.drain(..)) {
+            output(line);
+        }
+    }
 }
 
 /// Session log lines for the terminal, each with `prefix`. A run whose
@@ -796,5 +998,129 @@ mod tests {
                 .as_deref(),
             Some("FixtureApp")
         );
+        assert!(parse_args(&s(&["--interactive"])).is_err(), "--interactive needs --yes");
+        assert!(parse_args(&s(&["--interactive", "--yes", "--mode", "drive"])).is_ok());
+        assert!(parse_args(&s(&["--interactive", "--yes", "--wait-mcp"])).is_err());
+    }
+
+    #[test]
+    fn interactive_lines_parse_json_and_plain_text() {
+        assert_eq!(
+            parse_interactive_line(r#"{"type":"text","text":" 打开微信 "}"#),
+            Some(InteractiveCommand::Text("打开微信".into()))
+        );
+        assert_eq!(parse_interactive_line(r#"{"type":"stop"}"#), Some(InteractiveCommand::Stop));
+        assert_eq!(parse_interactive_line(r#"{"type":"quit"}"#), Some(InteractiveCommand::Quit));
+        assert_eq!(parse_interactive_line(r#"{"type":"other"}"#), None);
+        assert_eq!(parse_interactive_line("直接打字"), Some(InteractiveCommand::Text("直接打字".into())));
+        assert_eq!(parse_interactive_line("  "), None);
+    }
+
+    #[test]
+    fn overlay_lines_are_parsed_without_posting_input() {
+        for line in [
+            r#"circle 10 20 5 "按钮""#,
+            "rect 1 2 3 4",
+            "ink arrow 1 2 3 4",
+            r#"point 100 200 "点这里""#,
+            "answer \"结果\"",
+            "clear",
+        ] {
+            let parsed = crate::lines::parse(line).unwrap_or_else(|e| panic!("{line}: {e}"));
+            assert_eq!(parsed, crate::lines::Line::Overlay, "{line}");
+            assert!(!parsed.posts_input(), "{line} must never post input");
+        }
+        assert!(matches!(crate::lines::parse(r#"point "Click Apply""#), Ok(crate::lines::Line::NoInput { .. })));
+    }
+
+    #[test]
+    fn interactive_session_stays_open_steers_and_forwards_draws() {
+        use crate::protocol::{encode, ev};
+        use crate::transport::{Incoming, MemTransport, mem_pair};
+        use std::sync::{Arc, Mutex};
+
+        let (client_t, mut brain) = mem_pair();
+        let mut cfg = ClientConfig::new("test-interactive");
+        cfg.mode = Mode::Drive;
+        cfg.drive_consent = true;
+        cfg.interactive = true;
+        cfg.owner_token = None;
+        let outputs = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+
+        let worker = {
+            let outputs = Arc::clone(&outputs);
+            std::thread::spawn(move || {
+                let mut c = Client::new(cfg, client_t, crate::fakes::backends(None).0);
+                c.start(Duration::from_secs(2))?;
+                let r = run_interactive_session(
+                    &mut c,
+                    Duration::from_secs(10),
+                    Some("打开记事本".into()),
+                    cmd_rx,
+                    move |line: String| outputs.lock().unwrap().push(line),
+                );
+                drop(c);
+                r
+            })
+        };
+
+        fn recv_kind(brain: &mut MemTransport, want: &str) -> serde_json::Value {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if let Ok(Some(Incoming::Text(t))) = brain.recv(Duration::from_millis(100)) {
+                    let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+                    if v["type"] == want {
+                        return v["data"].clone();
+                    }
+                }
+            }
+            panic!("did not receive {want}");
+        }
+
+        let create = recv_kind(&mut brain, ev::SESSION_CREATE);
+        assert!(create["capabilities"].as_array().unwrap().iter().any(|c| c == "draw"));
+        brain
+            .send_text(encode(ev::SESSION_CREATED, Some("s_1"), 0.0, 1, &serde_json::json!({"session":"s_1","brain":"test"})))
+            .unwrap();
+
+        assert_eq!(recv_kind(&mut brain, ev::INPUT_TEXT_APPEND)["text"], "打开记事本");
+        // A new spoken instruction while busy interrupts and steers in one session.
+        cmd_tx.send(InteractiveCommand::Text("改成写一首诗".into())).unwrap();
+        let nack = recv_kind(&mut brain, ev::INPUT_NACK);
+        assert_eq!(nack["scope"], "user-input");
+        assert_eq!(recv_kind(&mut brain, ev::INPUT_TEXT_APPEND)["text"], "改成写一首诗");
+
+        let cmds = serde_json::json!({
+            "cmds": [{"cmd_id":"c1","line":"circle 10 20 5 \"按钮\"","frame_seq":1,"mode":"drive"}],
+            "frame_seq": 1
+        });
+        brain.send_text(encode(ev::COMMANDS, Some("s_1"), 1.0, 2, &cmds)).unwrap();
+        let results = recv_kind(&mut brain, ev::COMMAND_RESULTS);
+        assert_eq!(results["results"][0]["ok"], true);
+
+        brain.send_text(encode(ev::SAY, Some("s_1"), 1.1, 3, &serde_json::json!({"text":"已经圈出来了"}))).unwrap();
+        brain
+            .send_text(encode(ev::TASK_UPDATED, Some("s_1"), 1.2, 4, &serde_json::json!({"task_id":1,"state":"done","title":"t"})))
+            .unwrap();
+        brain
+            .send_text(encode(ev::LABEL_UPDATED, Some("s_1"), 1.3, 5, &serde_json::json!({"label":"Listening"})))
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            {
+                let log = outputs.lock().unwrap();
+                let has_say = log.iter().any(|l| l == "say: 已经圈出来了");
+                let has_draw = log.iter().any(|l| l.starts_with("FFOVERLAY ") && l.contains("circle"));
+                if has_say && has_draw && log.iter().any(|l| l == "FFSTATE idle") {
+                    break;
+                }
+            }
+            assert!(Instant::now() < deadline, "session never completed interactive cycle: {:?}", outputs.lock().unwrap());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        cmd_tx.send(InteractiveCommand::Quit).unwrap();
+        assert_eq!(worker.join().unwrap(), Ok(()));
     }
 }

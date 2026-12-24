@@ -36,6 +36,7 @@
     <Button DockPanel.Dock="Right" Name="Stop" Background="#9B354A" Visibility="Collapsed" Content="■  停止"/>
     <Button DockPanel.Dock="Right" Name="Go" Background="#F3F6FF" Foreground="#121929" Width="34" FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE74A;" ToolTip="发送 · Enter"/>
     <Button DockPanel.Dock="Right" Name="Mic" FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE720;" ToolTip="中文听写 · 识别后按 Enter"/>
+    <Button DockPanel.Dock="Right" Name="Live" Background="#244B45" Content="实时" ToolTip="开启/结束实时语音协作：说完自动执行，可边听边打字"/>
     <Button DockPanel.Dock="Right" Name="Mode" Background="#30394B" Content="指导 ⌄" ToolTip="切换指导或控制"/>
     <Grid Margin="9,0,6,0">
      <TextBlock Name="Hint" VerticalAlignment="Center" Foreground="#ACB6CA" FontSize="15" Text="想在屏幕上做什么？"/>

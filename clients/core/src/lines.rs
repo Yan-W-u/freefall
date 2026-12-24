@@ -86,6 +86,9 @@ pub enum Line {
     Open {
         target: String,
     },
+    /// A drawing, annotation or point-on-screen line for the host overlay
+    /// (box, circle, arrow, card, answer, point X Y, ...). Never posts input.
+    Overlay,
     /// say, done, note, task, inspect, point: nothing is posted.
     NoInput {
         verb: String,
@@ -114,7 +117,7 @@ impl Line {
         }
     }
     pub fn posts_input(&self) -> bool {
-        !matches!(self, Line::NoInput { .. } | Line::Wait { .. })
+        !matches!(self, Line::NoInput { .. } | Line::Wait { .. } | Line::Overlay)
     }
 }
 
@@ -235,6 +238,13 @@ fn canonical(verb: &str) -> &str {
         "sleep" => "wait",
         "finish" => "done",
         "write" => "type",
+        "rect" | "rectangle" => "box",
+        "oval" => "ellipse",
+        "polyline" => "stroke",
+        "highlighter" => "marker",
+        "badge" => "step",
+        "eraser" => "erase",
+        "callout" => "card",
         v => v,
     }
 }
@@ -252,6 +262,9 @@ pub fn parse(line: &str) -> Result<Line, String> {
         ));
     }
     let word = word.to_ascii_lowercase();
+    if word == "ink" && !rest.trim().is_empty() {
+        return parse(rest.trim());
+    }
     let right = matches!(word.as_str(), "rightclick" | "right_click");
     let verb = canonical(&word);
     let rest = rest.trim();
@@ -334,6 +347,16 @@ pub fn parse(line: &str) -> Result<Line, String> {
                 return Err("open needs an app or folder name".into());
             }
             Line::Open { target }
+        }
+        "box" | "highlight" | "circle" | "ellipse" | "line" | "arrow" | "stroke" | "step" | "label"
+        | "card" | "text" | "pen" | "marker" | "erase" | "answer" | "clear" => Line::Overlay,
+        "point"
+            if rest
+                .chars()
+                .next()
+                .is_some_and(|c| c == '#' || c.is_ascii_digit() || c == '-') =>
+        {
+            Line::Overlay
         }
         "inspect" | "say" | "done" | "note" | "task" | "point" => Line::NoInput { verb: verb.into() },
         "" => return Err("empty line".into()),

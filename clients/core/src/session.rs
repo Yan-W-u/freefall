@@ -36,6 +36,9 @@ pub struct ClientConfig {
     /// the owner proof and fails unless the brain proves the same token, so
     /// nothing is captured for a program that only holds the port.
     pub owner_token: Option<String>,
+    /// Continuous collaboration: ordinary keystrokes and pointer movement do
+    /// not interrupt the active task (only Esc twice, Stop, or voice stop).
+    pub interactive: bool,
 }
 
 impl ClientConfig {
@@ -48,6 +51,7 @@ impl ClientConfig {
             confirm: ConfirmPolicy::Deny,
             platform: platform_of(client_name).map(str::to_string),
             owner_token: None,
+            interactive: false,
         }
     }
 }
@@ -149,6 +153,8 @@ pub struct Client<T: Transport> {
     pub said: Vec<String>,
     pub labels: Vec<String>,
     pub results: Vec<CommandResult>,
+    /// Overlay drawing payloads waiting for the runner to forward to the UI.
+    pub overlay_events: Vec<Value>,
     /// Local Windows diagnostics, kept separate from the session log and wire results.
     refusals: Vec<InputRefusal>,
 }
@@ -179,6 +185,7 @@ impl<T: Transport> Client<T> {
             said: Vec::new(),
             labels: Vec::new(),
             results: Vec::new(),
+            overlay_events: Vec::new(),
             refusals: Vec::new(),
         }
     }
@@ -212,6 +219,9 @@ impl<T: Transport> Client<T> {
             CaptureScope::FullScreen { .. } => None,
         };
         let mut capabilities = vec![CAPABILITIES[0].to_string()];
+        // The desktop bar renders drawing lines on its own click-through
+        // overlay; this client forwards them in `overlay_events`.
+        capabilities.push("draw".to_string());
         if target_app.is_some() {
             capabilities.push(CAPABILITIES[1].to_string()); // element tables need a bound target
         }
@@ -525,6 +535,33 @@ impl<T: Transport> Client<T> {
             return Err("bad_command: stopped by the user".into());
         }
         let line = lines::parse(&c.line).map_err(|e| format!("bad_command: {e}"))?;
+        if matches!(line, Line::Overlay) {
+            let seq = c.frame_seq.or(c.seq);
+            let mapping = seq
+                .and_then(|s| self.frames.iter().find(|(k, _)| *k == s).map(|(_, m)| *m))
+                .or_else(|| self.frames.back().map(|(_, m)| *m))
+                .ok_or("no_frame_mapping")?;
+            let rect = c.element.as_ref().and_then(|el| {
+                self.tables
+                    .iter()
+                    .find(|(name, _)| name == &el.table)
+                    .and_then(|(_, list)| list.iter().find(|e| e.n == Some(el.n)))
+                    .or_else(|| {
+                        self.last_table
+                            .as_ref()
+                            .and_then(|(list, _)| list.iter().find(|e| e.n == Some(el.n)))
+                    })
+                    .map(|e| [e.x, e.y, e.w, e.h])
+            });
+            self.overlay_events.push(json!({
+                "type": "draw",
+                "line": c.line,
+                "rect": rect,
+                "region": mapping.region,
+                "frame": mapping.frame,
+            }));
+            return Ok(json!({ "via": "overlay" }));
+        }
         if !line.posts_input() {
             return Ok(json!({ "via": "noop" }));
         }
@@ -726,10 +763,16 @@ impl<T: Transport> Client<T> {
     pub fn on_user_event(&mut self, e: UserEvent) -> Result<Decision, String> {
         let interrupts = !matches!(self.cfg.mode, Mode::Background | Mode::Guide);
         let busy = interrupts && (!self.queue.is_empty() || !self.b.input.held().is_empty());
-        let d = self.arbiter.observe(e, busy);
+        let mut d = self.arbiter.observe(e, busy);
+        if self.cfg.interactive && d == Decision::Interrupt {
+            d = Decision::Ignore;
+        }
         let scope = match d {
             Decision::Ignore => return Ok(d),
-            Decision::Interrupt => NackScope::UserInput,
+            Decision::Interrupt => {
+                self.interrupt_task()?;
+                return Ok(d);
+            }
             Decision::KillAll => {
                 self.stopped = true;
                 NackScope::Escape
@@ -754,6 +797,34 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_NACK, &nack)?;
         self.send_results()?;
         Ok(d)
+    }
+
+    /// Interrupt only the active task (voice "stop" or a spoken/typed steer),
+    /// keeping the WebSocket session alive and `self.stopped` false.
+    pub fn interrupt_task(&mut self) -> Result<(), String> {
+        if self.stopped {
+            return Ok(());
+        }
+        let released = self.release_input();
+        self.wake = None;
+        let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();
+        let at = self.now();
+        self.finished.extend(cmd_ids.iter().cloned().map(|id| CommandResult {
+            cmd_id: id,
+            ok: false,
+            at,
+            error: Some("bad_command: interrupted by the user".into()),
+            observed: None,
+        }));
+        self.send(
+            ev::INPUT_NACK,
+            &InputNack {
+                scope: NackScope::UserInput,
+                cmd_ids,
+                released,
+            },
+        )?;
+        self.send_results()
     }
 
     /// `client.state` with the pointer and held keys. `frontmost` is the
@@ -806,5 +877,32 @@ mod tests {
         assert_eq!(refusal_hint(&[]), None, "nothing to post");
         let mixed = [planned("click 1 1"), planned("press a")].concat();
         assert_eq!(refusal_hint(&mixed), None, "both families: no guess");
+    }
+
+    #[test]
+    fn interactive_mode_ignores_typing_interrupts_but_keeps_escape_kill() {
+        use crate::safety::{Decision, UserEvent, UserEventKind};
+        use crate::transport::mem_pair;
+        for interactive in [false, true] {
+            let (t, _brain) = mem_pair();
+            let mut cfg = ClientConfig::new("test");
+            cfg.mode = Mode::Drive;
+            cfg.drive_consent = true;
+            cfg.interactive = interactive;
+            let mut c = Client::new(cfg, t, crate::fakes::backends(None).0);
+            c.queue.push_back(crate::protocol::WireCommand {
+                cmd_id: "c1".into(),
+                line: "wait 1000".into(),
+                seq: None,
+                frame_seq: None,
+                mode: None,
+                target: None,
+                element: None,
+            });
+            let typing = UserEvent { kind: UserEventKind::KeyDown { escape: false }, tag: 1, t: 10.0 };
+            let d = c.on_user_event(typing).unwrap();
+            assert_eq!(d, if interactive { Decision::Ignore } else { Decision::Interrupt });
+            assert!(!c.stopped());
+        }
     }
 }

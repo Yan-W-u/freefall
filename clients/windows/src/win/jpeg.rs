@@ -15,8 +15,10 @@ use windows::core::{GUID, PWSTR, w};
 
 use crate::frame::{Bgra, to_bgr24};
 
-/// Same quality as the macOS client's frames.
-pub const QUALITY: f32 = 0.7;
+/// Slightly higher than the macOS client's 0.7: after fitting to 1920px, q0.7
+/// smears 14-16px Chinese UI labels, hurting OCR and button recognition. q0.88
+/// keeps the same vision token count while keeping small labels legible.
+pub const QUALITY: f32 = 0.88;
 
 pub struct Jpeg {
     factory: IWICImagingFactory,

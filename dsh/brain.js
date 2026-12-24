@@ -48,7 +48,7 @@ export function createBrainManager({ port, python, root, openBridge, spawn = spa
       check()
       if (await isListening(port)) throw Error('端口 ' + port + ' 被占用，请稍后重试')
       check()
-      const entry = current = { key, ownerToken: env.FREEFALL_OWNER_TOKEN }
+      const entry = current = { key, ownerToken: env.FREEFALL_OWNER_TOKEN, errTail: '' }
       try {
         entry.proxy = await openBridge(route, message => { if (current === entry) onError(message, entry) })
         check()
@@ -57,8 +57,14 @@ export function createBrainManager({ port, python, root, openBridge, spawn = spa
           cwd: root, windowsHide: true, env: { ...env, ...entry.proxy.env, FREEFALL_EXIT_WITH_APP: '1' }
         })
         entry.brain.stdin.on('error', () => {})
-        entry.brain.stdout.on('data', () => {})
-        entry.brain.stderr.on('data', data => onLog(data, entry))
+        entry.brain.stdout.on('data', data => { entry.errTail = (entry.errTail + String(data)).slice(-4000) })
+        entry.brain.stderr.on('data', data => {
+          entry.errTail = (entry.errTail + String(data)).slice(-4000)
+          onLog(data, entry)
+        })
+        entry.brain.on('exit', (code, signal) => {
+          entry.exitInfo = `code=${code} signal=${signal}`
+        })
         entry.brain.on('error', () => {})
         entry.brain.on('exit', () => {
           release(entry)
@@ -67,10 +73,11 @@ export function createBrainManager({ port, python, root, openBridge, spawn = spa
         })
         for (let i = 0; i < 120; i++) {
           check()
-          if (!alive(entry.brain)) throw Error('Freefall 服务意外退出')
+          const detail = () => entry.errTail.trim().split(/\r?\n/).filter(Boolean).slice(-5).join(' | ')
+          if (!alive(entry.brain)) throw Error('Freefall 服务意外退出（' + (entry.exitInfo || '') + '）：' + (detail() || '无输出'))
           if (await isListening(port)) {
             check()
-            if (!alive(entry.brain)) throw Error('Freefall 服务意外退出')
+            if (!alive(entry.brain)) throw Error('Freefall 服务意外退出（' + (entry.exitInfo || '') + '）：' + (detail() || '无输出'))
             entry.ready = true
             return entry
           }

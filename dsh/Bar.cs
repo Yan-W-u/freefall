@@ -31,6 +31,7 @@ class Bar {
  [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr handle,int index,int value);
  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point32 point);
  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+ [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
  [StructLayout(LayoutKind.Sequential)] struct Point32{public int X,Y;}
  static Window edge;
  static bool localDrive;
@@ -153,6 +154,9 @@ class Bar {
  static string selectedModel="qwen3-asr:0.6b";
  static string voiceStartupError;
  static SpeechSynthesizer voiceReader;
+ static bool ttsPausedMic;
+ static int collabUtterSeq;
+ static readonly Dictionary<int,int> segMap=new Dictionary<int,int>();
  static bool speakReplies=Environment.GetEnvironmentVariable("FREEFALL_SPEAK_REPLIES")=="1";
  static int recordingId;
  static bool finishing;
@@ -176,7 +180,15 @@ class Bar {
  static void Speak(string text){
    if(!speakReplies || String.IsNullOrWhiteSpace(text) || text.StartsWith("已停止"))return;
    try {
-     if(voiceReader==null)voiceReader=new SpeechSynthesizer();
+     if(voiceReader==null){
+       voiceReader=new SpeechSynthesizer();
+       voiceReader.SpeakStarted+=(s,e)=>w.Dispatcher.BeginInvoke(new Action(()=>{
+         if(continuousMic){ttsPausedMic=true;contWantStart=false;continuousMic=false;WriteCont("pause");Refresh();}
+       }));
+       voiceReader.SpeakCompleted+=(s,e)=>w.Dispatcher.BeginInvoke(new Action(()=>{
+         if(ttsPausedMic){ttsPausedMic=false;if(collabActive&&contReady)StartContinuousMicInternal();}
+       }));
+     }
      voiceReader.SpeakAsyncCancelAll();
      voiceReader.SpeakAsync(text);
    } catch {}
@@ -446,7 +458,7 @@ class Bar {
    Action<string,string,bool> add=(label,device,remote)=>{
      var item=new MenuItem{Header=label,IsChecked=!useWindows && selectedEngine=="sensevoice" && selectedDevice==device && online==remote};
      item.Click+=(sender,e)=>{
-       EndMic();ReleaseRecognizer();
+       EndMic();ReleaseRecognizer();EndContProc();
        useWindows=false;
        selectedDevice=device;
        selectedEngine="sensevoice";
@@ -464,7 +476,7 @@ class Bar {
      var label=spec.EndsWith("1.7b")?"Qwen3-ASR 1.7B":"Qwen3-ASR 0.6B";
      var item=new MenuItem{Header=label+" · "+qwenDevice,IsChecked=!useWindows && !online && selectedEngine=="qwen3" && selectedModel==spec};
      item.Click+=(sender,e)=>{
-       EndMic();ReleaseRecognizer();
+       EndMic();ReleaseRecognizer();EndContProc();
        useWindows=false;online=false;
        selectedEngine="qwen3";selectedModel=spec;
        Tell(label+" · 点击麦克风开始");
@@ -490,11 +502,26 @@ class Bar {
      Tell("Windows 听写 · 点击麦克风开始");
    };
    menu.Items.Add(legacy);
+   var clearMarks=new MenuItem{Header="清除屏幕上的标注与文字"};
+   clearMarks.Click+=(s,e)=>{OverlayRenderer.ClearMarks();Tell("已清除屏幕标注");};
+   menu.Items.Add(clearMarks);
+   var legacyLocal=new MenuItem{Header="传统逐句听写（本机识别后按 Enter 发送）"};
+   legacyLocal.Click+=(s,e)=>{
+     if(collabActive||collabStarting){Send(new {action="collab-end"});EndCollabLocal(null);}
+     PauseContinuousMic(false);EndContProc();
+     online=false;useWindows=false;Tell("传统逐句听写：点开始说话，再点结束并识别");LegacyDictate();
+   };
+   menu.Items.Add(legacyLocal);
    mic.ContextMenu=menu;
    menu.PlacementTarget=mic;
    menu.IsOpen=true;
  }
  static void Dictate(){
+   if(useWindows||online){LegacyDictate();return;}
+   if(collabActive){if(continuousMic)PauseContinuousMic(true);else StartContinuousMic();return;}
+   RequestCollab(true);
+ }
+ static void LegacyDictate(){
    if(speech!=null){StopListening();return;}
    if(useWindows){Listen();return;}
    if(!online){SenseVoice();return;}
@@ -572,7 +599,9 @@ class Bar {
        workerStart.IsBackground=true;workerStart.Start();
    } catch(Exception e) { voiceBusy=false;voiceProc=null;mic.Content="\uE720";Tell("录音启动失败："+e.Message+"（需要 ffmpeg 和 Windows 麦克风权限）"); }
  } static void Hide(){
-   EndMic();Tell("");guideConsent=null;drive=true;mode.Content="控制 ⇄";localDrive=false;
+   if(collabActive||collabStarting)Send(new {action="collab-end"});
+   EndCollabLocal(null);
+   EndMic();Tell("");guideConsent=null;localDrive=false;mode.Content=drive?"控制 ⇄":"指导 ⇄";
    try { if(voiceReader!=null)voiceReader.SpeakAsyncCancelAll(); } catch {}
    ReleaseRecognizer();
    w.Hide();
@@ -584,28 +613,50 @@ class Bar {
      w.Left=SystemParameters.WorkArea.Left+(SystemParameters.WorkArea.Width-w.Width)/2;
      w.Show();
    }
-   WarmVoice();
    w.Activate();SetForegroundWindow(hwnd);input.Focus();input.CaretIndex=input.Text.Length;
  }
  static void Refresh(){
-   bool active=running||pending;
-   SetWindowDisplayAffinity(hwnd,active?0x11u:0u);
-   Visible("Stop",active);
-   foreach(var name in new[]{"Mode","Go","Mic","Prompt","Dismiss"})Visible(name,!active);
-   hint.Text=active?(pending?"准备中…":"正在处理屏幕任务…"):"想在屏幕上做什么？";
-   Visible("Hint",active||input.Text.Length==0);
-   w.Width=active?312:586;
-   if(active)w.Left=(SystemParameters.WorkArea.Width-w.Width)/2;
-   else w.Left=Math.Max(0,Math.Min(w.Left,SystemParameters.WorkArea.Width-w.Width));
+   bool taskBusy=running||pending,sessionOn=collabActive||collabStarting;
+   SetWindowDisplayAffinity(hwnd,taskBusy?0x11u:0u);
+   Visible("Stop",taskBusy);
+   if(sessionOn){
+     Visible("Mode",true);Visible("Go",true);Visible("Mic",true);Visible("Prompt",true);Visible("Dismiss",true);
+     mode.IsEnabled=!taskBusy;
+   }else{
+     mode.IsEnabled=true;
+     foreach(var name in new[]{"Mode","Go","Mic","Prompt","Dismiss"})Visible(name,!taskBusy);
+   }
+   var liveBtn=Find<Button>("Live");
+   Visible("Live",!taskBusy||sessionOn);
+   liveBtn.Content=sessionOn?"协作中":"实时";
+   BrushApply(liveBtn,sessionOn?"#2A7B6C":"#244B45");
+   string shortMic=activeMicName.Length>0?(activeMicName.Split('(')[0].Trim()):"";
+   hint.Text=sessionOn?(continuousMic?("实时聆听中"+(shortMic.Length>0?" · "+shortMic:"")+" · 直接说话或打字"):"实时协作已开启 · 打字或点麦克风")
+     :(taskBusy?(pending?"准备中…":"正在处理屏幕任务…"):"想在屏幕上做什么？");
+   Visible("Hint",input.Text.Length==0);
+   BrushApply(mic,continuousMic?"#235B4D":"Transparent");
+   mic.Foreground=continuousMic?Brushes.LightGreen:new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E5E9F5"));
+   mic.ToolTip=continuousMic?"实时聆听中 · 点击暂停麦克风（会话保留，可打字）":"开启实时语音协作（说完自动执行，无需发送）";
+   double targetW=sessionOn?660:(taskBusy?312:586);
+   double delta=w.Width-targetW;
+   w.Width=targetW;
+   w.Left=Math.Max(0,Math.Min(w.Left+delta/2,SystemParameters.WorkArea.Width-w.Width));
  }
  static void Submit(){
+   if(confirmingCollab){ConfirmCollab();return;}
+   if(collabActive||collabStarting){
+     if(String.IsNullOrWhiteSpace(input.Text)){Tell(continuousMic?"直接说话即可，不用按发送键":"在上方打字按 Enter，或点麦克风说话");return;}
+     var typedText=input.Text.Trim();input.Clear();
+     Send(new {action="collab-typed",text=typedText,drive=drive});
+     Tell("已发给当前会话："+typedText);input.Focus();return;
+   }
    if(speech!=null||voiceBusy){Dictate();return;}
    if(running||pending||String.IsNullOrWhiteSpace(input.Text)||destination==null)return;
    EndMic();
-   if(!drive && guideConsent==destination && DateTime.UtcNow<guideUntil){
-     confirming=true;Start();return;
-   }
-   Tell("将全屏截图和任务发送至 "+model+"。\n"+(drive?"允许操作真实键鼠。":"只提供指导。本次打开后 5 分钟内，指导请求直接发送，收起即结束授权。")+"  每次最长 2 分钟。",true);
+   // Send bar typing to our persistent real-time collaboration session rather
+   // than the legacy one-shot 10-turn runner.
+   pendingCollabDraft=input.Text.Trim();input.Clear();
+   RequestCollab(true);
  }
  static void Start(){
    if(!confirming)return;
@@ -618,17 +669,52 @@ class Bar {
    lastVoiceId=0;
  }
  static void Stop(){Send(new {action="stop"});}
- public class State { public int id{get;set;} public string mode{get;set;} public string destination{get;set;} public string model{get;set;} public string result{get;set;} public string state{get;set;} public string action{get;set;} public string draft{get;set;} public bool voice{get;set;} public bool retry{get;set;} }
+ public class State { public int id{get;set;} public string mode{get;set;} public string destination{get;set;} public string model{get;set;} public string result{get;set;} public string state{get;set;} public string action{get;set;} public string draft{get;set;} public bool voice{get;set;} public bool retry{get;set;} public bool collab{get;set;} public bool taskBusy{get;set;} public bool speak{get;set;} public Dictionary<string,object> overlay{get;set;} }
  static double left;
  static void Receive(string line){
    var s=js.Deserialize<State>(line);
+   if(s.action=="overlay"){
+     if(s.overlay!=null)OverlayRenderer.Apply(s.overlay);
+     return;
+   }
+   if(s.action=="reply"){
+     Tell(s.result??"");if(s.speak)Speak(s.result??"");Refresh();return;
+   }
+   if(s.action=="notice"){
+     Tell(s.result??"");Refresh();return;
+   }
+   if(s.action=="mic-off"){
+     PauseContinuousMic(false);Tell(s.result??"");Refresh();return;
+   }
+   if(s.action=="collab-ended"||s.action=="collab-error"){
+     if(s.action=="collab-error"&&collabActive&&!collabStarting){Tell("提示："+(s.result??""));return;}
+     EndCollabLocal(s.result??"");if(s.action=="collab-error"){Tell("实时协作启动失败："+(s.result??""));}return;
+   }
+   if(destination!=s.destination){guideConsent=null;collabConsentKey=null;}
+   if(destination!=s.destination&&confirming&&!confirmingCollab)Tell("模型已变更，请重新确认。");
+   if(s.destination!=null)destination=s.destination;if(s.model!=null)model=s.model;
+   if(s.action=="collab-started"){
+     collabStarting=false;collabActive=true;running=false;pending=false;localDrive=drive;
+     Tell("");Refresh();
+     if(collabWantMic||continuousMic)StartContinuousMic();
+     if(pendingCollabDraft.Length>0){var dt=pendingCollabDraft;pendingCollabDraft="";Send(new {action="collab-typed",text=dt,drive=drive});}
+     if(s.id!=0)Send(new {action="shown",id=s.id,visible=w.IsVisible,active=w.IsActive,focused=input.IsKeyboardFocused});
+     return;
+   }
+   if(s.collab||s.action=="collab-state"){
+     bool wasBusy=running||pending;
+     collabActive=true;collabStarting=false;
+     running=s.taskBusy||(s.state=="执行中");pending=false;
+     localDrive=drive;DisplayEdge(false);
+     if(running&&!wasBusy){} // keep mic and input alive while agent works
+     Refresh();
+     if(s.action!="collab-state"&&s.id!=0)Send(new {action="shown",id=s.id,visible=w.IsVisible,active=w.IsActive,focused=input.IsKeyboardFocused});
+     return;
+   }
    if(s.action=="live"){
      if(activeVoiceId!=0){liveNotice=s.result;Tell(liveNotice??"");}
      return;
    }
-   if(destination!=s.destination)guideConsent=null;
-   if(destination!=s.destination&&confirming)Tell("模型已变更，请重新确认。");
-   destination=s.destination;model=s.model;
    bool was=running||pending;
    running=s.state!="空闲";pending=false;
    if(!running && was){localDrive=false;drive=true;mode.Content="控制 ⇄";}
@@ -644,6 +730,7 @@ class Bar {
      if(!running&&s.voice)Dictate();
    }
    if(s.action=="result"){
+     if(collabStarting){collabStarting=false;Refresh();}
      if(!running && was && !s.retry && s.result!="已停止")input.Clear();
      Tell(s.result);
      Speak(s.result);
@@ -651,12 +738,31 @@ class Bar {
    if(s.id!=0)Send(new {action="shown",id=s.id,visible=w.IsVisible,active=w.IsActive,focused=input.IsKeyboardFocused});
  }
  static IntPtr Hook(IntPtr handle,int msg,IntPtr wp,IntPtr lp,ref bool handled){
-   if(msg==0x312){handled=true;if(w.IsVisible&&!running&&!pending)Hide();else Show();}
+   if(msg==0x312){
+     handled=true;
+     if(w.IsVisible&&!collabActive&&!running&&!pending)Hide();
+     else if(w.IsVisible&&collabActive){PauseContinuousMic(true);Hide();}
+     else{
+       bool wasHidden=!w.IsVisible;Show();
+       if(!useWindows&&!online&&(wasHidden||!collabActive))RequestCollab(true);
+     }
+   }
    return IntPtr.Zero;
  }
  [STAThread] static void Main(string[] args){
    if(args.Length>0 && args[0]=="--live-action"){Environment.ExitCode=LiveAction.Run(args);return;}
+   if(args.Length>0 && args[0]=="--overlay-demo"){
+     SetProcessDpiAwarenessContext(new IntPtr(-4));
+     var demoApp=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+     OverlayRenderer.Apply(js.Deserialize<Dictionary<string,object>>("{\"op\":\"box\",\"id\":\"b1\",\"x\":420,\"y\":260,\"w\":360,\"h\":130,\"color\":\"#38BDF8\",\"text\":\"图层蒙版面板\"}"));
+     OverlayRenderer.Apply(js.Deserialize<Dictionary<string,object>>("{\"op\":\"caption\",\"id\":\"c1\",\"text\":\"先选中图层，再点下方的蒙版按钮\",\"x\":600,\"y\":325,\"w\":360,\"h\":130,\"ttl\":15000}"));
+     OverlayRenderer.Apply(js.Deserialize<Dictionary<string,object>>("{\"op\":\"caption\",\"id\":\"c2\",\"text\":\"点这里新建图层蒙版\",\"x\":2340,\"y\":900,\"ttl\":15000}"));
+     OverlayRenderer.Apply(js.Deserialize<Dictionary<string,object>>("{\"op\":\"caption\",\"id\":\"c3\",\"text\":\"黑色隐藏、白色显示，用画笔涂抹就能微调\"}"));
+     var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(15)};timer.Tick+=(s,e)=>{timer.Stop();demoApp.Shutdown();};timer.Start();
+     demoApp.Run();return;
+   }
    Console.SetIn(new StreamReader(Console.OpenStandardInput(),Encoding.UTF8));Console.SetOut(new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false)){AutoFlush=true});
+   try{SetProcessDpiAwarenessContext(new IntPtr(-4));}catch{}
    var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
    using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Bar.xaml"))) w=(Window)XamlReader.Load(stream);
    w.Top=SystemParameters.WorkArea.Top;left=w.Left=(SystemParameters.WorkArea.Width-w.Width)/2;
@@ -666,34 +772,245 @@ class Bar {
    HwndSource.FromHwnd(hwnd).AddHook(Hook);
 
    bool hotkey=RegisterHotKey(hwnd,1,0x4003,0x20);
-   Send(new {action="ready",hotkey=hotkey});
+   string hotkeyName="Ctrl + Alt + Space";
+   if(!hotkey){hotkey=RegisterHotKey(hwnd,2,0x4006,0x20);hotkeyName="Ctrl + Shift + Space";}
+   Find<Grid>("Grip").ToolTip="拖动悬浮条 · 呼出快捷键 "+hotkeyName;
+   Send(new {action="ready",hotkey=hotkey,hotkeyText=hotkey?hotkeyName:""});
    w.IsVisibleChanged+=(s,e)=>Send(new {action="visibility",visible=w.IsVisible});
    w.Closing+=(s,e)=>{if(!closing){e.Cancel=true;if(!running&&!pending)Hide();}};
    Find<Grid>("Grip").MouseLeftButtonDown+=(s,e)=>{w.DragMove();if(!running)left=w.Left;};
-   input.TextChanged+=(s,e)=>{Visible("Hint",input.Text.Length==0);if(speech==null&&!running)Tell("");};
-   input.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Return){e.Handled=true;if(!confirming)Submit();else if(!e.IsRepeat)Start();}};
-   w.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(running||pending)Stop();else if(confirming){Tell("");input.Focus();}else Hide();}};
+   input.TextChanged+=(s,e)=>{Visible("Hint",input.Text.Length==0);if(speech==null&&!running&&!collabActive)Tell("");};
+   input.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Return){e.Handled=true;if(confirmingCollab)ConfirmCollab();else if(!confirming)Submit();else if(!e.IsRepeat)Start();}};
+   w.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Escape){e.Handled=true;if(running||pending){if(collabActive){Send(new {action="collab-task-stop"});}else Stop();}else if(confirming||confirmingCollab){confirmingCollab=false;Tell("");input.Focus();}else Hide();}};
    selectedDevice=Environment.GetEnvironmentVariable("FREEFALL_AUDIO_DEVICE");
    if(String.IsNullOrWhiteSpace(selectedDevice))selectedDevice=null;
    limit.Tick+=(s,e)=>StopListening();
    mic.ToolTip="SenseVoice / Qwen3-ASR 中文听写 · 右键选择麦克风和转写方式";
    mic.PreviewMouseRightButtonUp+=(s,e)=>{e.Handled=true;VoiceMenu();};
    mic.Click+=(s,e)=>Dictate();
-   mode.Click+=(s,e)=>{EndLiveVoice();guideConsent=null;drive=!drive;mode.Content=drive?"控制 ⇄":"指导 ⇄";Tell("");input.Focus();};
+   Find<Button>("Live").Click+=(s,e)=>{
+     if(collabActive||collabStarting){Send(new {action="collab-end"});EndCollabLocal("已结束实时协作");}
+     else RequestCollab(true);
+   };
+   mode.Click+=(s,e)=>{
+     if(collabActive||collabStarting){Send(new {action="collab-end"});EndCollabLocal(null);}
+     EndLiveVoice();guideConsent=null;drive=!drive;mode.Content=drive?"控制 ⇄":"指导 ⇄";Tell("");input.Focus();
+   };
    mode.Content="控制 ⇄";
-   mode.ToolTip="控制模式听写时会自动打开明确的应用或翻页；指导模式只听写。";
+   mode.ToolTip="实时协作中可切换：控制模式操作键鼠；指导模式只用屏幕文字和圈画教学。";
    Find<Button>("Go").Click+=(s,e)=>Submit();
-   Find<Button>("Cancel").Click+=(s,e)=>{Tell("");input.Focus();};
-   Find<Button>("Accept").Click+=(s,e)=>Start();
+   Find<Button>("Cancel").Click+=(s,e)=>{if(confirmingCollab){confirmingCollab=false;Tell("");}else Tell("");input.Focus();};
+   Find<Button>("Accept").Click+=(s,e)=>{if(confirmingCollab)ConfirmCollab();else Start();};
    Find<Button>("Dismiss").Click+=(s,e)=>Hide();
-   Find<Button>("Stop").Click+=(s,e)=>Stop();
+   Find<Button>("Stop").Click+=(s,e)=>{if(collabActive){Send(new {action="collab-task-stop"});Tell("已停下当前操作，继续听你说…");}else Stop();};
+   foregroundTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1.2)};
+   foregroundTimer.Tick+=(s,e)=>{
+     if(!collabActive)return;
+     var fg=GetForegroundWindow();uint fpid;
+     if(fg!=IntPtr.Zero&&fg!=hwnd){GetWindowThreadProcessId(fg,out fpid);if(fpid!=System.Diagnostics.Process.GetCurrentProcess().Id)previous=fg;}
+   };
+   foregroundTimer.Start();
    new Thread(()=>{
     string line;
     while((line=Console.ReadLine())!=null){string data=line;w.Dispatcher.BeginInvoke(new Action(()=>Receive(data)));}
-    w.Dispatcher.BeginInvoke(new Action(()=>{closing=true;DisplayEdge(false);EndMic();try{if(voiceReader!=null){voiceReader.SpeakAsyncCancelAll();voiceReader.Dispose();voiceReader=null;}}catch{}ReleaseRecognizer();app.Shutdown();}));
+    w.Dispatcher.BeginInvoke(new Action(()=>{closing=true;DisplayEdge(false);EndContProc();OverlayRenderer.Reset();EndMic();try{if(voiceReader!=null){voiceReader.SpeakAsyncCancelAll();voiceReader.Dispose();voiceReader=null;}}catch{}ReleaseRecognizer();app.Shutdown();}));
    }){IsBackground=true}.Start();
    app.Run();
  }
  static bool closing;
+ static bool collabActive, collabStarting, confirmingCollab, continuousMic, contWantStart, collabWantMic;
+ static string collabConsentKey, activeMicName="", pendingCollabDraft="";
+ static DateTime collabConsentUntil;
+ static System.Diagnostics.Process contProc;
+ static bool contReady;
+ static int lastMicLevel;
+ static DispatcherTimer foregroundTimer;
+
+ static void BrushApply(System.Windows.Controls.Control ctrl,string hex){
+   try{ctrl.Background=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));}catch{}
+ }
+
+ static void EndContProc(){
+   contWantStart=false;contReady=false;continuousMic=false;
+   var p=contProc;contProc=null;
+   if(p!=null){
+     try{if(!p.HasExited){p.StandardInput.Write("quit\n");p.StandardInput.Flush();if(!p.WaitForExit(400))p.Kill();}}catch{}
+     try{p.Dispose();}catch{}
+   }
+ }
+
+ static void WriteCont(string line){
+   try{
+     if(contProc==null||contProc.HasExited)return;
+     var bytes=Encoding.UTF8.GetBytes(line+"\n");
+     contProc.StandardInput.BaseStream.Write(bytes,0,bytes.Length);
+     contProc.StandardInput.BaseStream.Flush();
+   }catch{}
+ }
+
+ static void EnsureContProc(){
+   if(contProc!=null&&!contProc.HasExited)return;
+   EndContProc();
+   contReady=false;
+   var dir=AppDomain.CurrentDomain.BaseDirectory;
+   var python=Path.GetFullPath(Path.Combine(dir,@"..\.venv\Scripts\python.exe"));
+   var args="-X utf8 -u voice.py --continuous";
+   if(selectedEngine=="qwen3")args+=" --engine qwen3 --model "+selectedModel;
+   var start=new System.Diagnostics.ProcessStartInfo(python,args){
+     WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,
+     RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
+     StandardOutputEncoding=Encoding.UTF8
+   };
+   try{start.EnvironmentVariables.Remove("PYTHONPATH");start.EnvironmentVariables.Remove("NODE_OPTIONS");}catch{}
+   try{
+     var worker=System.Diagnostics.Process.Start(start);
+     contProc=worker;
+     worker.EnableRaisingEvents=true;
+     worker.OutputDataReceived+=(sender,e)=>w.Dispatcher.BeginInvoke(new Action(()=>{
+       if(worker!=contProc||e.Data==null)return;
+       ContVoiceLine(e.Data);
+     }));
+     worker.ErrorDataReceived+=delegate{};
+     worker.Exited+=(sender,e)=>w.Dispatcher.BeginInvoke(new Action(()=>{
+       if(worker!=contProc)return;
+       contReady=false;continuousMic=false;contProc=null;
+       if(!closing)Tell("语音引擎已退出，点麦克风可重新启动。");
+       Refresh();
+     }));
+     worker.BeginOutputReadLine();
+   }catch(Exception ex){contProc=null;Tell("无法启动连续语音引擎："+ex.Message);}
+ }
+
+ static void ContVoiceLine(string line){
+   if(!String.IsNullOrEmpty(line)){
+     if(line.StartsWith("mic-device ")){
+       activeMicName=line.Substring(11).Trim();
+       Refresh();
+       return;
+     }
+     if(line.StartsWith("level ")){
+       int lv;if(int.TryParse(line.Substring(6),out lv))lastMicLevel=lv;
+       if(continuousMic&&collabActive&&input.Text.Length==0){
+         int bars=Math.Min(10,Math.Max(0,lastMicLevel));
+         string shortMic=activeMicName.Length>0?(activeMicName.Split('(')[0].Trim()):"";
+         hint.Text="实时聆听中"+(shortMic.Length>0?" · "+shortMic:"")+"  "+new string('▮',bars)+new string('·',10-bars)+"  · 直接说话或打字";
+       }
+       return;
+     }
+     if(line=="ready"){
+       contReady=true;
+       if(contWantStart||collabActive&&collabWantMic){contWantStart=false;StartContinuousMic();}
+       return;
+     }
+     if(line.StartsWith("partial ")){
+       int sp=line.IndexOf(' ',8);
+       if(sp<0)return;
+       int id;if(!int.TryParse(line.Substring(8,sp-8),out id))return;
+       string text=line.Substring(sp+1).Trim();
+       if(!collabActive||!continuousMic||text.Length==0||ttsPausedMic)return;
+       int uid;if(!segMap.TryGetValue(id,out uid)){uid=++collabUtterSeq;segMap[id]=uid;}
+       Tell("正在听："+text);
+       SendPartial("voice-partial",uid,text);
+       return;
+     }
+     if(line.StartsWith("utterance ")){
+       int sp=line.IndexOf(' ',10);
+       if(sp<0)return;
+       int id;if(!int.TryParse(line.Substring(10,sp-10),out id))return;
+       string text=line.Substring(sp+1).Trim();
+       if(!collabActive||text.Length==0||ttsPausedMic)return;
+       int uid;if(!segMap.TryGetValue(id,out uid)){uid=++collabUtterSeq;segMap[id]=uid;}
+       Tell("已听清："+text+"（继续听你说…）");
+       SendPartial("voice-final",uid,text);
+       return;
+     }
+     if(line=="mic-stopped"){
+       continuousMic=false;contWantStart=false;mic.Content="\uE720";
+       if(collabActive)hint.Text="麦克风已暂停 · 点麦克风继续说话，或直接打字";
+       Refresh();return;
+     }
+     if(line.StartsWith("error ")){
+       continuousMic=false;contWantStart=false;mic.Content="\uE720";
+       Tell(line.Substring(6)+"。右键麦克风可切换设备或引擎。");
+       Refresh();return;
+     }
+   }
+ }
+
+ static void SendPartial(string kind,int id,string text){
+   uint pid=0;if(previous!=IntPtr.Zero)GetWindowThreadProcessId(previous,out pid);
+   Send(new {action=kind,id=id,text=text,continuous=true,drive=drive,
+     window=previous.ToInt64().ToString(),pid=pid.ToString(),bar=hwnd.ToInt64().ToString()});
+ }
+
+ static void StartContinuousMic(){
+   if(!collabActive)return;
+   if(useWindows||online){Tell("当前选择的是在线/Windows 听写，请右键麦克风选回本机 SenseVoice 使用实时连续语音。");return;}
+   collabWantMic=true;
+   StartContinuousMicInternal();
+ }
+ static void StartContinuousMicInternal(){
+   if(continuousMic||!collabActive)return;
+   contWantStart=true;
+   EnsureContProc();
+   if(contProc==null)return;
+   if(!contReady){Tell("正在加载本机语音模型，马上就能直接说话…");return;}
+   contWantStart=false;continuousMic=true;segMap.Clear();
+   mic.Content="\uE71A";
+   WriteCont(selectedDevice??"");
+   Tell("");
+   Refresh();
+ }
+
+ static void PauseContinuousMic(bool announce){
+   contWantStart=false;collabWantMic=false;continuousMic=false;
+   if(contProc!=null&&!contProc.HasExited)WriteCont("pause");
+   mic.Content="\uE720";
+   if(announce)Tell("麦克风已暂停 · 实时协作会话保留，可直接打字或点麦克风继续");
+   Refresh();
+ }
+
+
+ static void ConfirmCollab(){
+   confirmingCollab=false;confirming=false;
+   collabConsentKey=destination+"|"+(drive?"drive":"guide");
+   collabConsentUntil=DateTime.UtcNow.AddMinutes(30);
+   BeginCollab();
+ }
+
+ static void RequestCollab(bool withMic){
+   collabWantMic=withMic;
+   if(collabActive){
+     if(withMic&&!continuousMic)StartContinuousMic();
+     return;
+   }
+   string key=(destination??"")+"|"+(drive?"drive":"guide");
+   if(collabConsentKey==key&&DateTime.UtcNow<collabConsentUntil){BeginCollab();return;}
+   confirmingCollab=true;confirming=false;
+   Tell("开启实时语音协作（无需按发送键）\n"+
+     "· 持续收音，模型在你说完前判断意图并开始做第一步；说一句就能接着做\n"+
+     "· 随时打字按 Enter 补充，语音和文字在同一会话混用\n"+
+     "· 可直接说：清除标注 / 把背景改成深蓝 / 把文字改成黄色 / 字体大一点 / 停止\n"+
+     "· 删除、发送、付款等高风险指令会先请你口头说“确认执行”\n\n"+
+     "共享范围：全屏画面发送至 "+(model??"当前模型")+"\n"+
+     (drive?"模式：控制模式（会操作真实键鼠；说“停止”或双击 Esc 停下当前操作）":"模式：指导模式（不动键鼠，只用屏幕文字、圈画和箭头教你）"),true);
+   Find<Button>("Accept").Content="确认并开启";
+ }
+
+ static void BeginCollab(){
+   if(collabStarting||collabActive)return;
+   if(destination==null){Tell("模型配置尚未就绪，请稍候再试。");return;}
+   collabStarting=true;
+   Tell("正在连接模型并启动实时协作会话…");
+   Refresh();
+   Send(new {action="collab-start",mode=drive?"drive":"guide",consent=true,destination=destination});
+ }
+
+ static void EndCollabLocal(string reason){
+   PauseContinuousMic(false);
+   collabActive=false;collabStarting=false;confirmingCollab=false;collabWantMic=false;pendingCollabDraft="";
+   if(reason!=null)Tell(reason);
+   Refresh();
+ }
 }
 

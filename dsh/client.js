@@ -71,8 +71,9 @@ window.__ModuleLoader__.load({
       const seq = useRef(0)
       const field = key => ({value:form[key],onChange:e=>edit({...form,[key]:e.target.value})})
       const route = snap.route
-      const running = route && snap.state !== '空闲'
-      const disabled = !!running || busy || !route
+      const collab = !!snap.collab
+      const running = route && (collab || snap.state !== '空闲')
+      const disabled = !collab && !!running || busy || !route
       async function api(body) {
         const id = ++seq.current
         if (body) { lock(true); warn('') }
@@ -103,6 +104,13 @@ window.__ModuleLoader__.load({
       const button = (label,click,style='',off=disabled)=>h('button',{onClick:click,disabled:off,className:style},label)
       const start = wait => {
         const drive = form.mode === 'drive'
+        if (collab && !wait) {
+          const text = form.text.trim()
+          if (!text) return
+          edit({ ...form, text: '' })
+          api({ action: 'collab-typed', text, drive })
+          return
+        }
         const prompt = [modes[form.mode] + ' · ' + (form.app.trim() || '整个屏幕'),name,
           '任务和截图将提交给上述模型。' + (!route.custom ? 'DSH 会将截图保存在本机附件库。':''),
           wait ? '对话工具可读取画面并按所选模式操作，最多 5 分钟或一项任务。' : '最长运行 2 分钟。',
@@ -131,7 +139,7 @@ window.__ModuleLoader__.load({
           h('button',{className:'soft',disabled,onClick:()=>limit(!appOpen),title:'选择共享范围'},icon('screen',16),form.app|| (form.mode==='background'?'指定应用':'全屏')),
           h('span',{className:'spacer'}),
           running?button('■  停止',()=>api({action:'stop'}),'stop',false):h(Fragment,null,
-            iconButton('mic','在悬浮条中用中文听写',()=>open(true),disabled),
+            iconButton('mic','开启实时语音协作（说完自动执行，无需发送）',()=>open(true),disabled),
             iconButton('send','发送 · Enter',()=>start(false),disabled||!form.text.trim(),'send'))),
         (appOpen||form.mode==='background')&&h('label',{style:{marginTop:14}},'限定应用',h('input',{...field('app'),disabled,placeholder:'进程名，例如 notepad。留空共享全屏'})))
       return h('div',{className:'ff-dsh'},h('style',null,css),h('article',null,
@@ -139,7 +147,7 @@ window.__ModuleLoader__.load({
           h('nav',null,h('button',{className:'soft',onClick:()=>open(false),disabled:busy||!route},icon('bar'),snap.bar?.visible&&!running?'收起悬浮条':'悬浮条'),iconButton('tune','模型与 API',toggle))),
         h('div',{className:'center'},
           view?settings:h(Fragment,null,h(Wave),h('h1',null,running?snap.state+'…':'想在屏幕上做什么？'),controls,
-            h('div',{className:'sub'},running?'连按两次 Esc 停止':snap.bar?.hotkey?h(Fragment,null,h('kbd',null,'Ctrl'),h('kbd',null,'Alt'),h('kbd',null,'Space'),'　随时呼出悬浮条'):snap.bar?.ready?'快捷键被占用，请从右上角打开悬浮条':'按 Enter 发送，Shift + Enter 换行')),
+            h('div',{className:'sub'},collab?'实时协作中：这里输入文字按 Enter 会追加到同一会话，也可以用悬浮条继续说话':running?'说“停止”或连按两次 Esc 停下当前操作':snap.bar?.hotkeyText?h('span',null,h('kbd',null,snap.bar.hotkeyText),'　随时呼出实时悬浮条'):'点右上角按钮呼出悬浮条开始实时协作')),
           (problem||snap.error||(!running&&snap.result))&&h('div',{className:'notice',role:'status'},problem||snap.error||snap.result),
           snap.output&&h('details',null,h('summary',null,'运行详情'),h('pre',null,snap.output))),
         h('footer',null,h('button',{onClick:toggle,title:name},route?(route.custom?'自定义':'默认对话')+'  ·  '+route.model:'正在连接…'),
@@ -191,7 +199,7 @@ window.__ModuleLoader__.load({
           .ff-launch .ff-stop{background:#d74457}
           .ff-launch .ff-warn{position:absolute;bottom:100%;left:0;width:195px;font-size:12px;padding:9px;border-radius:9px;background:#291d2a;color:#ffdbe0;z-index:10}
         `),
-        h('button',{type:'button',disabled:waiting,onClick:toggle,title:label+(info.hotkey?' · Ctrl + Alt + Space':''),'aria-label':label,'aria-pressed':!!info.visible},
+        h('button',{type:'button',disabled:waiting,onClick:toggle,title:label+(info.hotkeyText?' · '+info.hotkeyText:''),'aria-label':label,'aria-pressed':!!info.visible},
           h('span',{className:'ff-mark '+(running?'ff-stop':info.visible?'ff-live':'')},running?'■':freefallMark(22)),wide&&label),
         wide&&h('button',{type:'button',onClick:settings,title:'Freefall 设置与高级操作','aria-label':'Freefall 设置'},icon('tune',16)),
         issue&&h('span',{className:'ff-warn',role:'alert'},issue))

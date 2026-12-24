@@ -22,6 +22,17 @@
 
 Freefall is a voice and screen agent for Mac, Windows and Linux (Windows and Linux in preview) that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
 
+### Real-time collaboration on Windows with DSH Custom
+
+This repository also ships a DeepSeek Harness (DSH Custom) desktop adapter and WPF floating bar under [`dsh/`](dsh/README.md) that brings Skydive-style continuous collaboration to Windows:
+
+- **Hands-free continuous voice** with local SenseVoice / Qwen3-ASR and no send button: clear, low-risk intent starts executing before you finish the sentence, with physical noise filtering and a context-aware model gate that ignores nearby background speech while keeping colloquial phrasing intact.
+- **One persistent session** mixing voice and typed text, mid-run steering, and instant local actions (open apps, scroll, hotkeys) after a stability window.
+- **Transient, position-following screen captions and annotations**: circles, arrows, boxes and short text bubbles appear next to the target being explained (or in a bottom subtitle band), auto-dismiss after a few seconds, never appear in model screenshots, and respond to natural-language styling commands ("make text yellow", "clear annotations").
+- **Safety gates** for risky actions and strict confirmation phrases, plus `--interactive` persistent sessions and `draw` capability support in the Windows Rust client.
+
+See the Chinese guide in [`dsh/README.md`](dsh/README.md) and implementation details in [`dsh/docs/DETAIL.md`](dsh/docs/DETAIL.md).
+
 ## Install
 
 Version 0.3.0 (17 Dec 2026) ships for Mac, Windows and Linux. Mac: macOS 14 or later on Apple silicon; Intel Macs are not supported ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/walidboulanouar/freefall/releases/latest).

@@ -4,10 +4,11 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
-import { settings, publicRoute, configure, json, bridge, transcribe } from './model.js'
+import { settings, publicRoute, configure, json, bridge, transcribe, judgeIntent } from './model.js'
 import { createBrainManager } from './brain.js'
 import { detectFirstStep } from './prefix.js'
 import { createLiveActions, isOnlyLiveStep } from './live-actions.js'
+import { createCollaborator } from './collab.js'
 
 export const inject = ['webServer', 'connection', 'llm', 'credentials', 'agentDefaultModel', 'attachments']
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -18,7 +19,9 @@ export function apply(ctx, config = {}) {
   const python = config.python || path.join(root, '.venv/Scripts/python.exe')
   const exe = config.clientPath || path.join(root, 'clients/target/release/freefall-windows.exe')
   let session, busy = false, disposed = false, output = '', error = ''
-  let bar, cancelled = false, preparation = 0
+  let bar, collab, cancelled = false, preparation = 0
+  const dshDir = fileURLToPath(new URL('.', import.meta.url))
+  const barExe = path.join(dshDir, 'FreefallBar.Collab.exe')
   const live = createLiveActions({notify: result => { void bar?.publish('live',{result}) }})
   // The native WPF bar has no browser cookie. This per-launch token authorizes
   // only its loopback voice POST; browser callers still pass connection checks.
@@ -27,7 +30,7 @@ export function apply(ctx, config = {}) {
     port, python, root,
     openBridge: (route, onError) => bridge(ctx, route, onError),
     onError: (message, entry) => { if (session?.brainRoute === entry) error = message },
-    onLog: (data, entry) => { if (session?.brainRoute === entry) output = (output + data).slice(-8000) },
+    onLog: (data, entry) => { output = (output + data).slice(-8000) },
     onExit: entry => {
       if (session?.brainRoute === entry) { error ||= 'Freefall 服务意外退出'; close(session) }
     },
@@ -40,9 +43,35 @@ export function apply(ctx, config = {}) {
   }
 
   function ownerEnv() {
-    return { ...process.env, PYTHONPATH: path.join(root,'src'), PYTHONUTF8: '1',
+    // Only pass a clean Windows environment to native child processes. DSH's
+    // host process carries Electron Node-mode and shell sandbox variables that
+    // otherwise cause native children to exit early (code 5).
+    const clean = {}
+    for (const key of ['SystemRoot','WINDIR','SystemDrive','TEMP','TMP','PATHEXT','COMSPEC','APPDATA','LOCALAPPDATA','USERPROFILE','USERDOMAIN','USERNAME','HOMEDRIVE','HOMEPATH','PROGRAMDATA','ProgramFiles','ProgramFiles(x86)','CommonProgramFiles','CommonProgramFiles(x86)','PUBLIC','LANG','NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PROCESSOR_IDENTIFIER','PROCESSOR_LEVEL','PROCESSOR_REVISION','OS']) {
+      if (process.env[key] !== undefined) clean[key] = process.env[key]
+    }
+    const rawPath = String(process.env.Path || process.env.PATH || '')
+      .split(';')
+      .filter(p => /^[A-Za-z]:\\/.test(p) && !/workbuddy|sandbox-center/i.test(p))
+    clean.PATH = rawPath.length ? rawPath.join(';') : 'C:\\Windows\\System32;C:\\Windows'
+    if (!clean.PATH.toLowerCase().includes('c:\\windows\\system32')) clean.PATH = 'C:\\Windows\\System32;C:\\Windows;' + clean.PATH
+    clean.HOME = clean.USERPROFILE || process.env.USERPROFILE || ''
+    clean.NO_PROXY = '127.0.0.1,localhost'
+    return { ...clean, PYTHONPATH: path.join(root,'src'), PYTHONUTF8: '1',
       FREEFALL_OWNER_TOKEN: randomBytes(32).toString('hex'), FREEFALL_OWNER_BRAIN: url,
-      FREEFALL_PORT: String(port), FREEFALL_POINTER: 'off' }
+      FREEFALL_PORT: String(port), FREEFALL_POINTER: 'off',
+      // Measured on this machine: DeepSeek hits small targets 3/3 within ~2-6px
+      // on norm1000 grid vs 0-1/3 with 35-115px error on raw pixel coordinates.
+      FREEFALL_COORDINATE_SPACE: 'norm1000',
+      // 600 max_tokens starved DeepSeek's reasoning on complex tasks (empty or
+      // half-cut replies). Upper bound only: normal short replies stay fast.
+      FREEFALL_MAX_TOKENS: '2048',
+      // Dead-wait cap after clicks with no visible screen reaction (was 1.5s).
+      FREEFALL_APP_RESPONSE_TIMEOUT_S: '0.9',
+      // Interactive real-time tasks get more turns before giving up (default was 10).
+      FREEFALL_MAX_TURNS: '24',
+      // Keep per-session JSONL logs so misclicks and model replies can be audited.
+      FREEFALL_LOG_SESSIONS: '1', FREEFALL_RUNS_DIR: path.join(root, 'runs') }
   }
 
   async function launch(body, route) {
@@ -107,7 +136,15 @@ export function apply(ctx, config = {}) {
   }
 
   async function status() {
-    return { mode:session?.mode, bar:bar?.info(), result:summary({output,error}), route: session?.route || publicRoute(await settings(ctx)), state: session?.state || '空闲', output, error }
+    const c = collab?.status()
+    if (c?.active) {
+      return {
+        mode: c.mode, collab: true, taskBusy: c.busy, bar: bar?.info(),
+        result: c.result, output: c.output || c.result || '', error: c.error,
+        route: c.route || publicRoute(await settings(ctx)), state: c.busy ? '执行中' : '实时聆听',
+      }
+    }
+    return { mode:session?.mode, collab:false, taskBusy:!!session, bar:bar?.info(), result:summary({output,error}), route: session?.route || publicRoute(await settings(ctx)), state: session?.state || '空闲', output, error }
   }
   // The bar records a WAV and posts it here. Use the same route as the chat
   // panel; custom routes call /audio/transcriptions, DSH routes use ctx.llm.
@@ -119,6 +156,22 @@ export function apply(ctx, config = {}) {
     return { text: await transcribe(ctx, route, Buffer.from(body.audio, 'base64'), mediaType, body.language || 'zh'), route: publicRoute(route) }
   }
   async function dispatch(body) {
+    if (body.action === 'collab-start') {
+      if (!bar) throw Error('桌面实时协作需要悬浮条已启用')
+      if (disposed) throw Error('插件已退出')
+      if (session) close(session)
+      live.end()
+      const route = await settings(ctx)
+      if (!route.key) {
+        const info = await ctx.llm.resolveModelInfo(route.provider, route.model)
+        if (info.inputModalities && !info.inputModalities.includes('image'))
+          throw Error('当前模型不支持图片输入，实时看屏执行需要视觉模型；或在 Freefall 面板配置支持图片的自定义 API')
+      }
+      return await collab.start(body)
+    }
+    if (body.action === 'collab-typed') return await collab.typed(String(body.text || ''), { drive: body.drive !== false, context: body })
+    if (body.action === 'collab-task-stop') { collab?.stopTask(); return }
+    if (body.action === 'collab-end') { await collab?.end('已结束实时协作'); return }
     if (body.action === 'prewarm') {
       const firstStep = detectFirstStep(body.text)?.phrase ?? null
       const ticket = preparation
@@ -137,6 +190,7 @@ export function apply(ctx, config = {}) {
       return bar.show(body)
     }
     if (body.action === 'stop') {
+      await collab?.end('已停止实时协作')
       live.end()
       cancelled = true
       preparation++
@@ -155,9 +209,44 @@ export function apply(ctx, config = {}) {
       await bar?.publish()
     } finally { busy = false }
   }
-  if (config.desktopBar && process.platform === 'win32') bar = desktopBar(status,dispatch,{
+  collab = createCollaborator({
+    settings: () => settings(ctx),
+    publicRoute,
+    url,
+    exe,
+    ensureBrain: async route => brains.ensure(route, ownerEnv()),
+    ownerEnv,
+    spawn,
+    runLocal: (step, context) => new Promise((resolve, reject) => {
+      let args
+      if (step.kind === 'open') args = ['--live-action', 'open-name', step.name]
+      else if (step.kind === 'scroll') args = ['--live-action', 'scroll', step.target, String(context.window || ''), String(context.pid || ''), String(context.bar || '')]
+      else if (step.kind === 'hotkey') args = ['--live-action', 'hotkey', step.keys]
+      else if (step.kind === 'media') args = ['--live-action', 'media', step.keys]
+      else return reject(Error('不支持的即时动作'))
+      const proc = spawn(barExe, args, { windowsHide: true, stdio: 'ignore' })
+      proc.once('error', reject)
+      proc.once('close', code => code === 0 ? resolve() : reject(Error('即时动作未能执行')))
+    }),
+    judge: async (text, signal, context) => judgeIntent(ctx, await settings(ctx), text, signal, context),
+    sendOverlay: msg => { void bar?.publish('overlay', { overlay: msg }) },
+    notify: (kind, data) => {
+      if (kind === 'state') void bar?.publish('collab-state', { collab: data.active, taskBusy: data.busy, state: data.busy ? '执行中' : data.active ? '实时聆听' : '空闲' })
+      else if (kind === 'reply') void bar?.publish('reply', { result: data.result, speak: data.speak !== false })
+      else if (kind === 'notice') void bar?.publish('notice', { result: data.result })
+      else if (kind === 'ended') void bar?.publish('collab-ended', { result: data.result })
+      else if (kind === 'mic-off') void bar?.publish('mic-off', { result: data.result })
+    },
+  })
+  const makeBar = config.barFactory || desktopBar
+  if ((config.desktopBar && process.platform === 'win32') || config.barFactory) bar = makeBar(status,dispatch,{
     port:ctx.webServer.port,voiceToken,
-    onVoiceEvent: body => { if (body.action === 'voice-partial') live.partial(body); else live.end() }
+    onVoiceEvent: body => {
+      if (body.continuous && body.action === 'voice-partial') { collab?.partial(body, body); return }
+      if (body.continuous && body.action === 'voice-final') { void collab?.final(body, body); return }
+      if (body.continuous && body.action === 'voice-end') return
+      if (body.action === 'voice-partial') live.partial(body); else live.end()
+    }
   })
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: '/api/dsh-freefall/control',
@@ -186,5 +275,5 @@ export function apply(ctx, config = {}) {
       }
     }
   }))
-  ctx.effect(() => () => { disposed = true; preparation++; live.end(); bar?.close(); close(session); void brains.stop() })
+  ctx.effect(() => () => { disposed = true; preparation++; live.end(); void collab?.end('插件已退出'); bar?.close(); close(session); void brains.stop() })
 }
