@@ -37,11 +37,13 @@ def live(model, blocks, rate, preview):
     config = sherpa_onnx.VadModelConfig()
     vad = config.silero_vad
     vad.model = str(Path(sys.prefix) / "sensevoice" / "silero_vad.onnx")
+    vad.threshold = 0.4
     vad.min_silence_duration = 0.45
     vad.min_speech_duration = 0.18
     vad.max_speech_duration = 18
     config.sample_rate = rate
     samples = np.zeros(rate * 302, dtype=np.float32)
+    base = 0
     size = rate // 3
     detector = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
     result = ""
@@ -49,7 +51,9 @@ def live(model, blocks, rate, preview):
     deadline = 0
 
     def chunks():
-        yield from blocks
+        for block in blocks:
+            for pos in range(0, len(block), rate):
+                yield block[pos:pos + rate]
         yield None
 
     def join(text, start):
@@ -59,13 +63,22 @@ def live(model, blocks, rate, preview):
         return result + mark + text
 
     for block in chunks():
+        needed = rate // 3 if block is None else len(block)
+        if size + needed - base > len(samples):
+            keep = max(base, onset - rate // 2 if onset else offset - 2 * rate)
+            retained = size - keep
+            samples[:retained] = samples[keep - base:size - base].copy()
+            base = keep
+            if size + needed - base > len(samples):
+                raise ValueError("语音缓冲区已满，请停止后重试")
         if block is None:
+            samples[size - base:size - base + needed] = 0
             size += rate // 3
         else:
-            samples[size:size+len(block)] = block
+            samples[size - base:size - base + len(block)] = block
             size += len(block)
         while offset + 512 <= size:
-            detector.accept_waveform(samples[offset:offset+512])
+            detector.accept_waveform(samples[offset - base:offset - base + 512])
             offset += 512
             if not onset and detector.is_speech_detected():
                 onset = offset
@@ -77,7 +90,7 @@ def live(model, blocks, rate, preview):
             end = start + len(segment.samples)
             detector.pop()
             onset = offset if detector.is_speech_detected() else 0
-            text = decode(model, samples[max(previous_end,start-rate//2) if previous_end else 0:end], rate)
+            text = decode(model, samples[max(base, previous_end, start - rate // 2) - base:end - base], rate)
             if not text:
                 continue
             result = join(text, start)
@@ -86,7 +99,7 @@ def live(model, blocks, rate, preview):
                 preview(result)
         if (preview and block is not None and onset and size-onset >= rate*0.4
                 and time.monotonic() >= deadline):
-            text = decode(model, samples[max(previous_end,onset-rate//2):size], rate)
+            text = decode(model, samples[max(base, previous_end, onset - rate // 2) - base:size - base], rate)
             if text:
                 preview(join(text, onset))
             deadline = time.monotonic() + 0.55
@@ -118,7 +131,7 @@ def capture(device, stop, pending):
     peak = 0
     with sd.InputStream(device=device, channels=1, samplerate=rate, dtype="float32") as mic:
         print("level 0", flush=True)
-        for _ in range(3000):
+        while True:
             if stop.is_set():
                 break
             block, overflow = mic.read(rate // 10)

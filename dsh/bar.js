@@ -8,13 +8,13 @@ export function needsRetry({output='',error=''}) {
 
 export function summary({output='',error=''}) {
   if (error) return error === '已停止' ? error : error + '；原文已保留，可手动重试'
-  const interrupted = output.split(/\r?\n/).find(line => /interrupted by the user|off_target_window|input hooks are lost/i.test(line))
+  const interrupted = output.split(/\r?\n/).find(line => /interrupted by the user|off_target_window|hooks are lost|task stopped|timed out/i.test(line))
   if (interrupted) return interrupted.trim() + '；原文已保留，可手动重试'
+  if (output.includes('ok=false')) return '有操作未完成，请在 Freefall 中查看详情；原文已保留，可手动重试'
   if (output.includes('no screen sent')) return '本地连接正常'
   const replies = [...output.matchAll(/^say: (.+)$/gm)].map(m=>m[1])
   if (replies.length) return replies.join('\n')
   if (output.includes('stopped:')) return '已停止'
-  if (output.includes('ok=false')) return '有操作未完成，请在 Freefall 中查看详情；原文已保留，可手动重试'
   return output ? '任务已完成' : ''
 }
 

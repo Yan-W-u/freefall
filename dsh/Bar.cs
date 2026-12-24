@@ -308,7 +308,7 @@ class Bar {
    }
    int level;
    if(line.StartsWith("level ") && int.TryParse(line.Substring(6),out level)){
-     Tell("正在听  "+new string('▮',level)+new string('·',10-level)+"   再点停止 · 最长 5 分钟");
+     Tell("正在听  "+new string('▮',level)+new string('·',10-level)+"   再点停止");
    } else if(line.StartsWith("partial ")){
      PreviewVoice(line.Substring(8));
    } else if(line=="decoding"){
