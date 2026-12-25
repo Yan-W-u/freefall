@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1220"/>
+      <stop offset="60%" stop-color="#101B33"/>
+      <stop offset="100%" stop-color="#0D2238"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="55%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <rect x="6" y="6" width="1188" height="288" rx="36" fill="url(#bg)" stroke="#1E3A5F" stroke-width="2"/>
+
+  <!-- Icon badge -->
+  <g filter="url(#softShadow)">
+    <rect x="56" y="62" width="176" height="176" rx="42" fill="url(#accent)"/>
+  </g>
+
+  <!-- Microphone body (voice input) -->
+  <rect x="104" y="94" width="46" height="78" rx="23" fill="#FFFFFF"/>
+  <path d="M92 136 C92 184 162 184 162 136" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+  <line x1="127" y1="182" x2="127" y2="206" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+
+  <!-- Soundwave turning into live cursor -->
+  <path d="M170 108 C186 122 186 150 170 164" fill="none" stroke="#ECFEFF" stroke-width="8" stroke-linecap="round" opacity="0.9"/>
+  <path d="M183 96 C206 117 206 155 183 176" fill="none" stroke="#ECFEFF" stroke-width="7" stroke-linecap="round" opacity="0.65"/>
+
+  <!-- Pointer arrow (action) -->
+  <g transform="translate(150, 152)">
+    <path d="M6 0 L52 26 L31 31 L22 52 Z" fill="#0B1220" stroke="#FFFFFF" stroke-width="4" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Live indicator dot -->
+  <circle cx="198" cy="86" r="9" fill="#34D399" stroke="#ECFEFF" stroke-width="3"/>
+
+  <!-- Wordmark -->
+  <text x="272" y="138" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="58" font-weight="800" fill="#F8FAFC" letter-spacing="-0.5">Freefall Live</text>
+  <text x="668" y="138" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="38" font-weight="600" fill="url(#glow)">实时语音协作</text>
+
+  <text x="274" y="198" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="27" font-weight="400" fill="#94A3B8">持续收音 · 意图未说完先执行 · 临时字幕指引 · 为 DSH Custom 打造</text>
+
+  <!-- Small tag pill -->
+  <rect x="274" y="222" width="232" height="32" rx="16" fill="#162B49" stroke="#2B4C7E" stroke-width="1"/>
+  <text x="294" y="244" font-family="Consolas, monospace" font-size="17" font-weight="600" fill="#7DD3FC">Skydive-style open agent</text>
+</svg>

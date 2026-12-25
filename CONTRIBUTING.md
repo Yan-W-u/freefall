@@ -1,113 +1,73 @@
-# Contributing
+# 参与贡献（Contributing）
 
-Thanks for helping. A few rules keep this project safe to run on people's machines.
+欢迎一起把 **Freefall Live（实时语音协作）** 做扎实。这个仓库的代码能看你的屏幕、操作你的鼠标键盘和运行程序，所以安全与可测试性是合并的底线。
 
-## Setup
+## 从哪里入手
 
-```bash
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -e ".[dev]"
-.venv/bin/python -m pytest
-```
+- 优先看仓库里带 [`help wanted`](https://github.com/Yan-W-u/freefall/issues?q=label%3A%22help+wanted%22) 标签的 issue（当前 #1–#5 对应 UIA 控件定位、声纹过滤、延迟优化、一键安装、多屏 DPI 校准）。
+- 动手前先在对应 issue 下回复一句你的思路，避免两个人重复做同一件事。
+- 报定位偏差问题时，尽量附上 `runs/` 里的 JSONL 会话日志片段（模型输出与 `click X Y`）、屏幕分辨率和缩放比例。
 
-### Windows development
+## 开发环境搭建
 
-From the checkout in PowerShell:
+### Windows（实时语音协作主战场）
+
+在仓库根目录的 PowerShell 中：
 
 ```powershell
+# 1. Python 环境与测试依赖
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m pip install sherpa-onnx sounddevice numpy
+
+# 2. Rust 客户端测试与 Windows release 构建
+cargo test -p freefall-client-core --lib --manifest-path clients/Cargo.toml
+cargo build --release --manifest-path clients/windows/Cargo.toml
+
+# 3. 编译悬浮条（FreefallBar.Collab.exe）
+powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1
 ```
 
-Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
+语音模型文件（`model.int8.onnx`、`tokens.txt`、`silero_vad.onnx`）放在 `.venv/sensevoice/` 下。插件加载方式见 [`dsh/README.md`](dsh/README.md)。
 
-## The merge gate: `make ci`
+### dsh 插件常用测试命令
 
-Nothing merges unless `make ci` passes. CI runs the same targets, one job per
-part, on every pull request (macOS and Linux; Windows runs the same pytest and
-cargo commands). It stops at the first problem:
+```bash
+node dsh/collab.test.mjs          # 协作控制器：提前执行、语义分拣、安全确认、临时字幕
+node dsh/model.test.mjs           # 模型桥接：网关直连、空流回退、重试与分拣请求格式
+node dsh/bar.test.mjs             # 悬浮条子进程通信与错误隔离（子进程报错不能打挂宿主）
+node dsh/prewarm.test.mjs         # brain 预热与生命周期
+node dsh/live-actions.test.mjs    # 本地即时动作识别
+python dsh/test_voice_continuous.py   # 连续收音切句与物理降噪/信噪比门限
+python dsh/test_voice_long.py         # 长句旧逻辑回归
+node dsh/collab-e2e.test.mjs          # 真 brain + 假屏幕客户端的端到端实时会话
+```
 
-| Part | Target | What it checks |
-| --- | --- | --- |
-| Lint | `make ci-lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`; mypy prints its error count (report only for now) |
-| Schema | `make ci-schema` | the protocol schema is valid, its examples validate, the brain's frames match it |
-| Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile (macOS) |
-| Rust | `make ci-rust` | `cargo clippy -D warnings` (also for the Windows backends), every client test |
-| Swift | `make ci-swift` | `swift build` and `swift test` (macOS only) |
-| Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; cargo-deny (advisories, licenses, crates.io only); actionlint, zizmor and the workflow policy; the leak scan |
+## 不可违背的安全规则
 
-`make fmt` formats Python and Rust and applies the safe lint fixes. The tools
-are pinned and checksum-verified into `.tools/` by `scripts/ci/tools.sh`
-(`make tools`); Rust is the pinned toolchain from rustup (`rustup toolchain
-install 1.98.1 --component clippy,rustfmt` and `rustup target add
-x86_64-pc-windows-msvc --toolchain 1.98.1`).
+以下规则继承并保留自原项目，所有 PR 都必须遵守：
 
-Run `make tools` to install the full set. Individual CI targets install only
-their required binaries and share the same pinned Python tools environment
-when needed. The standalone `make ci-leaks` and `make ci-conflicts` scans
-use an existing project interpreter or Python 3.11+ on the path.
-`make ci-workflows` checks the tool selection. To run just that check
-offline, use `sh scripts/ci/test_tools.sh`.
+1. **测试保持离线**。测试代码里不得联网、不得向真实屏幕注入键鼠。使用 `providers/fake.py`、`decide/fake.py`、`httpx.MockTransport`、合成帧和 `--fake` 客户端后端。
+2. **Dry-run / 安全门禁不可绕过**。任何真实键鼠注入必须经过执行器、安全门禁和停止开关。高风险动作（发消息/邮件、删除、购买支付、输入凭证）必须显式确认。
+3. **不引模型厂商官方 SDK**。Provider 适配器用 `httpx` 直连，遵循 `providers/base.py` 接口，错误信息中绝不带出 API Key。
+4. **绝不加远程遥测或数据统计**。诊断日志只写本地文件（如 `runs/` 下的 JSONL）。
+5. **新依赖必须锁定版本号**并说明用途，优先使用成熟、维护活跃且许可证兼容的包。
+6. **代码、测试、fixture 和 git 历史中绝不包含密钥、Cookie、个人路径隐私或截图里的敏感信息**。推送前自查 staged diff。
+7. **Win32 调用放在平台守卫之后**，单元测试使用假 dispatcher 和 loopback 本地测试服务。
+8. **不要用中文词表黑名单过滤用户语音**：语音过滤只允许做物理信号降噪（VAD/能量/信噪比），语义层面的取舍必须交给带上下文的分拣逻辑并默认 fail-open，不能误吞“愣着干啥呢”这类口语。
 
-Workflow policy (checked by `make ci-workflows`): no `pull_request_target`,
-every action pinned by full commit SHA, a read-only token by default, a
-timeout on every job, no `continue-on-error`. A test that cannot pass on
-Windows yet is skipped by name in `tests/conftest.py` with its reason and
-issue, never the whole job.
+## 协议与 Rust 客户端修改规范
 
+- Rust 客户端位于 `clients/`（共享核心 `clients/core` + 各系统 crate）；共享逻辑单测在任何系统上跑：
+  `cargo test -p freefall-client-core --lib --manifest-path clients/Cargo.toml`
+- 线协议定义在 `protocol/freefall-protocol.v1.json`。**改动顺序：先改协议 schema，再改 brain，最后改客户端**，并跑 `make test-protocol`（或对应的 pytest 协议测试）。
+- 画屏指令（`circle`、`box`、`arrow`、`point`、`caption` 等）属于“不发送键鼠输入”的安全指令族，不要改变它们无输入副作用的性质。
 
-## How we review contributions
+## PR 提交流程
 
-Freefall can see your screen and act in your apps, and many people send
-changes, so every change goes through the same steps:
+1. Fork 本仓库（`Yan-W-u/freefall`），从最新 `main` 切出分支（如 `feat/uia-grounding` 或 `fix/caption-ttl`）。
+2. 写代码和对应测试，运行上面的测试命令及 Python 服务端测试（`pytest`）。
+3. Commit message 写清楚做了什么和为什么；涉及速度或定位精度的改动在 PR 描述里附**基准数据表或实测录屏**（改前 vs 改后）。
+4. 提交 PR 到 `Yan-W-u/freefall` 的 `main` 分支，维护者会逐行审查并合并。你也可以主动提供同测试的协作修改，署名保留。
 
-- **Read by the maintainer.** Every change is reviewed by the maintainer
-  before it lands (`.github/CODEOWNERS`).
-- **Outside pull requests are ported, not merged as they are** (since 15
-  December 2026; the first 16 were merged directly). When we take a change
-  from an outside pull request, we write it into our own tree with its
-  tests, name the pull request in the commit and add its author as a
-  co-author (`Co-authored-by`), so you keep the credit.
-- **The merge gate.** `make ci` must pass: lint, every test (offline, no
-  real screen or input), and the security checks above (secret scan on the
-  full history, known-vulnerability audit of every pinned dependency,
-  license and source checks, workflow policy).
-- **The safety gate holds.** It asks before sending a
-  message or email, deleting, purchases and payments, and entering
-  credentials. No answer within 60 s means no, a client with no screen
-  answers no unless told otherwise, and Space or Return asks when Freefall
-  cannot tell what it would press. Quitting an app or closing a window or
-  tab asks even with confirmations off. Details: [SECURITY.md](SECURITY.md).
-
-## Rules
-
-1. **Tests stay offline.** No network, no real screen injection. Use `providers/fake.py`, `decide/fake.py`, `httpx.MockTransport` and synthetic frames.
-2. **Dry-run stays the default.** Anything that injects input must go through `act/executor.py`, the safety gate and the kill switch.
-3. **No vendor SDKs.** Provider adapters use httpx directly and follow `providers/base.py` (`create(model, config)`, set `self.timing`, never put keys in errors).
-4. **No remote telemetry or analytics,** ever. Local JSONL only.
-5. **Pin exact versions** for any new dependency and explain why it is needed.
-6. **No secrets in code, tests, fixtures or git history.**
-
-## Adding a provider
-
-1. Add `src/freefall/providers/<vendor>.py` with `create(model, config) -> Provider`.
-2. Register the vendor alias in `providers/__init__.py` (`VENDORS`).
-3. Add a key env var default in `config.py` (`DEFAULT_KEY_ENVS`) and a base URL if needed.
-4. Add a mocked streaming test in `tests/test_providers.py`.
-
-## Adding a decider
-
-Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `create(spec_rest, config)`, register it in `decide/__init__.py`, and test it with a mocked transport.
-
-## Windows and Linux clients
-
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one
-crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/freefall-protocol.v1.json`;
-change it first, then the brain and the clients (`make test-protocol`). Layout,
-technology choice and the first tasks per OS: `clients/MONOREPO.md`.
-
-## Style
-
-Python 3.11+, type hints, small modules, plain docstrings that say why. Run `make ci` before sending a change.
+Python 代码风格：Python 3.11+、类型标注、小模块、说明“为什么这么做”的简洁 docstring；Rust 改动请跑 `cargo fmt` 和 `cargo clippy`。
