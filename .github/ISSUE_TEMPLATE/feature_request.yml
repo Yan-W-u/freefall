@@ -1,0 +1,24 @@
+name: 功能建议 / 协作认领
+description: 提出新想法、改进方案或认领社区任务
+title: "[Feat] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      placeholder: 描述使用场景和痛点
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      placeholder: 你希望怎么实现？如果有参考项目或 PR 计划也可以写在这里。
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充信息 / 验证思路
+      placeholder: 可选

@@ -2,6 +2,7 @@
   <img src="assets/live-collab-logo.png" alt="Freefall Live · 实时语音协作" width="840">
   <br><br>
   <a href="https://github.com/Yan-W-u/freefall"><img src="https://img.shields.io/badge/repo-Yan--W--u%2Ffreefall-2563EB?logo=github" alt="repo"></a>
+  <a href="https://github.com/Yan-W-u/freefall/releases/latest"><img src="https://img.shields.io/github/v/release/Yan-W-u/freefall?label=release&color=0EA5E9" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows" alt="Windows 10/11">
   <img src="https://img.shields.io/badge/host-DSH%20Custom-0F172A" alt="DSH Custom">
@@ -111,7 +112,15 @@
 
 ## 四、快速开始与文档
 
-### 环境要求
+### 方式 A：直接下载预编译版本（推荐）
+前往 **[GitHub Releases](https://github.com/Yan-W-u/freefall/releases/latest)** 下载：
+- **`freefall-live-windows-x64-0.3.0-dsh.4.zip`**：一体化包（含 `dsh/` 插件、已编译的 `bin/freefall-windows.exe`、`bin/FreefallBar.Collab.exe` 与文档）。
+- **`dsh-freefall-adapter-0.3.0-dsh.4.zip`**：单独的 DSH Custom 插件包（已内置编译好的 `FreefallBar.Collab.exe`）。
+- **`freefall-windows-x64.exe`** / **`FreefallBar.Collab.exe`**：单独的 Windows 可执行文件（附 `SHA256SUMS.txt` 校验）。
+
+### 方式 B：从源码构建
+
+#### 环境要求
 - Windows 10 / 11，已安装 **DSH Custom** 桌面版
 - Rust 工具链（`cargo`）、Python 3.11+（依赖 `sherpa_onnx`、`sounddevice`、`numpy`）、.NET Framework 4.x 或 .NET SDK
 - SenseVoice 模型与 Silero VAD（放入 `.venv/sensevoice/`），以及一个支持图片输入的视觉模型

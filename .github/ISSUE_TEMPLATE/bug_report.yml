@@ -1,0 +1,49 @@
+name: Bug 反馈（定位 / 语音 / 叠加层）
+description: 反馈误点、误听、延迟高、叠加层偏移或崩溃问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！附上 `runs/` 目录下的 JSONL 日志片段和屏幕缩放比例，能帮我们最快复现和定位问题。
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题描述
+      description: 发生了什么？你原本希望它做什么？
+      placeholder: 例如：让它点击 DSH 里的「新建对话」，实际落到了左侧相邻图标上。
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及模块
+      options:
+        - 屏幕定位 / 点击（Grounding）
+        - 连续语音识别 / 降噪 / 分拣（Voice）
+        - 悬浮条 / 屏幕叠加层 / 字幕（Overlay）
+        - 响应延迟 / 模型桥接（Latency / Model）
+        - 安装 / 编译 / 启动（Packaging）
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 系统与显示环境
+      description: Windows 版本、分辨率、缩放比例（如 125% / 150%）、单屏或多屏
+      placeholder: Windows 11 23H2, 2560x1600 @ 150%, 单屏
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 使用版本 / 提交
+      placeholder: dsh-v0.3.0-dsh.4 或 git commit sha
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或截图信息
+      description: 可粘贴 `runs/` 中的 JSONL 片段（请先移除任何密钥或隐私内容）
+      render: text
