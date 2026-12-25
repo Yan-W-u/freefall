@@ -1,3 +1,63 @@
+<h1 align="center">Freefall · Skydive 式实时语音协作</h1>
+
+<p align="center">
+  <a href="https://github.com/Yan-W-u/freefall"><img src="https://img.shields.io/badge/repo-Yan--W--u%2Ffreefall-0066CC?logo=github" alt="repo"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows" alt="Windows 10/11">
+  <img src="https://img.shields.io/badge/host-DSH%20Custom-1D1D1F" alt="DSH Custom">
+</p>
+
+> 基于开源项目 [Freefall](https://github.com/walidboulanouar/freefall) 二次开发的分支。本仓库重点：**把 Freefall 接入 DSH Custom（DeepSeek Harness）桌面版，做成 Skydive 式的实时语音协作体验**——持续收音、免发送自动执行、说到一半意图明确就先动手、旁人闲聊不执行，并用跟随位置的临时字幕和画圈箭头在屏幕上指给你看。
+
+## 这次分支做了什么
+
+相比原版 Freefall 的“按住说话 → 松手转写 → 确认任务 → 做完退出”单次模式，本分支在 `dsh/` 目录和 Windows Rust 客户端里实现了持续协作：
+
+- **持续收音，不用按发送键**：本机 SenseVoice（可选 Qwen3-ASR）模型常驻内存，句中约 0.4 秒出 partial、停顿约 0.55 秒出最终句，句与句之间麦克风不断开。没有“停止录音 → 按 Enter → 再点确认”这一套流程。
+- **说到一半先动手 + 后半句自动续做**：意图成熟度模型判断片段已明确、低风险且置信度 ≥ 0.78 时提前启动；本地简单动作（打开应用、翻页、返回、切窗口、音量）走 **950ms 识别文本稳定窗口**本机直接执行，不走大模型也不等整句说完。后半句自动排队续做，提示模型不要重复已完成的步骤。
+- **物理降噪 + 模型语义分拣（不屏蔽口语词）**：120Hz 高通 + Silero VAD + 自适应底噪信噪比只负责滤掉风扇、键盘、咳嗽等物理噪音；语境分拣器结合**当前对话上下文**判断一句话是不是对你助手说的——旁边人聊天、打电话、电视外放**不会触发执行**（悬浮条会提示“已忽略背景人声”），而“愣着干啥呢”“那个帮我……”这类口语**一字不删**照常理解。分拣器超时默认放行（fail-open）。
+- **同一会话语音与打字混用、随时插话纠偏**：Rust 客户端新增 `--interactive` 常驻会话模式，做完一件事不退出、保留模型上下文。运行中可以打字按 Enter 补充，也可以直接开口说“改成……”“不要……”立即纠偏；说“停止”只停当前任务不结束会话。在悬浮条打字未开实时会话时会自动进入实时会话，不再掉进旧版 10 轮单次任务通道。
+- **跟随位置的临时字幕与屏幕标注（不再固定右上角卡片）**：给 Windows 客户端补齐了 `draw` 能力和全屏透明叠加层（鼠标点击穿透、`SetWindowDisplayAffinity` 对模型截图隐藏）。说明文字出现在**刚圈/指的目标旁边**（四方位自动避让、带引线连到目标边缘），纯问答出现在**底部字幕带**；约 5–11 秒自动消失、新字幕替换旧字幕不堆叠。直接说“把文字改成黄色，背景改成深蓝色”“字体大一点”“清除标注”可即时改样式。
+- **安全边界**：删除、付款转账、发送消息等高风险指令会弹常驻确认卡，**只有明确说“确认 / 确认执行 / 确定执行 / 执行吧”才执行**——旁人随口一句“对”“可以”“嗯”既不会确认也不会被当成新任务。
+
+## 快速上手（Windows + DSH Custom）
+
+详细环境依赖、软链接安装方式、编译命令和参数表见 **[`dsh/README.md`](dsh/README.md)**，行为细则与架构说明见 **[`dsh/docs/DETAIL.md`](dsh/docs/DETAIL.md)**。
+
+```powershell
+# 1. 编译 Windows 常驻客户端
+cargo build --release --manifest-path clients/windows/Cargo.toml
+
+# 2. 编译悬浮条 FreefallBar.Collab.exe（普通用户 PowerShell）
+powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1
+```
+
+在 DSH Custom profile 中通过软链接加载 `dsh/` 后，**双击桌面图标启动 DSH Custom**（不要从带沙箱隔离的进程树启动），点击顶部悬浮条的「实时」即可直接开口说话。
+
+- **快捷键**：默认 `Ctrl + Alt + Space`；若被其他软件占用，自动改用 `Ctrl + Shift + Space`。
+- **右键麦克风图标**：手动指定麦克风（默认会自动跳过全零的耳机孔死麦，优先选有信号的麦克风阵列）、切换 Qwen3-ASR 或开启朗读回复。
+
+## 坐标与响应速度调优（实测数据）
+
+| 配置 | 本分支设定 | 原因 |
+| --- | --- | --- |
+| 坐标空间 | `norm1000`（0–1000 网格） | DeepSeek 系列在网格坐标下点小按钮实测命中率远高于手写像素坐标，解析器自动换算回屏幕像素 |
+| `max_tokens` 上限 | `2048` | 避免推理模型把默认 600 预算全花在思考上导致正文为空或半截指令 |
+| 截图 JPEG 质量 | `0.88`（1920 边长上限） | 不增加视觉 token 数，提升小字号中文菜单清晰度 |
+| 动作后无变化等待上限 | `0.9s` | 减少步与步之间的干等停顿 |
+| 单任务轮次上限 | `24` | 避免复杂任务在第 10 轮被强制掐停 |
+
+## 文档与目录索引
+
+- [`dsh/README.md`](dsh/README.md)：中文使用说明、安装编译、快捷键、模块表与常见问题。
+- [`dsh/docs/DETAIL.md`](dsh/docs/DETAIL.md)：实时会话协议、语义分拣规则、叠加层指令与安全边界细则。
+- `clients/`：macOS / Windows / Linux Rust 客户端（Windows 端含本分支新增的 `--interactive` 常驻循环与画屏转发）。
+- `src/freefall/`：Freefall Python 服务端与大脑（brain / server / providers）。
+
+---
+
+<details>
+<summary><b>展开查看上游 Freefall 原版英文 README（存档参考，下载与安装链接指向上游仓库）</b></summary>
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">
@@ -20,18 +80,9 @@
   <img src="assets/freefall-hook-talk-small.gif" alt="Freefall in motion: you say what you want, and the Freefall companion flies to the right spot on screen and does it." width="420">
 </p>
 
+> 以下内容为上游 Freefall（[walidboulanouar/freefall](https://github.com/walidboulanouar/freefall)）的原始英文 README 存档，其中下载链接、CI 徽章与安装脚本均指向上游作者仓库，与本仓库的 Windows 实时语音协作插件无关。
+
 Freefall is a voice and screen agent for Mac, Windows and Linux (Windows and Linux in preview) that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
-
-### Real-time collaboration on Windows with DSH Custom
-
-This repository also ships a DeepSeek Harness (DSH Custom) desktop adapter and WPF floating bar under [`dsh/`](dsh/README.md) that brings Skydive-style continuous collaboration to Windows:
-
-- **Hands-free continuous voice** with local SenseVoice / Qwen3-ASR and no send button: clear, low-risk intent starts executing before you finish the sentence, with physical noise filtering and a context-aware model gate that ignores nearby background speech while keeping colloquial phrasing intact.
-- **One persistent session** mixing voice and typed text, mid-run steering, and instant local actions (open apps, scroll, hotkeys) after a stability window.
-- **Transient, position-following screen captions and annotations**: circles, arrows, boxes and short text bubbles appear next to the target being explained (or in a bottom subtitle band), auto-dismiss after a few seconds, never appear in model screenshots, and respond to natural-language styling commands ("make text yellow", "clear annotations").
-- **Safety gates** for risky actions and strict confirmation phrases, plus `--interactive` persistent sessions and `draw` capability support in the Windows Rust client.
-
-See the Chinese guide in [`dsh/README.md`](dsh/README.md) and implementation details in [`dsh/docs/DETAIL.md`](dsh/docs/DETAIL.md).
 
 ## Install
 
@@ -590,3 +641,6 @@ make test                     # Python tests, then Swift tests (CI runs the same
 MIT. See [LICENSE](LICENSE).
 
 The optional pointer lane talks to [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) by Steelman Labs, whose model and [server code](https://github.com/Steelman-Labs/dexter) are licensed under Apache 2.0. Neither is bundled; you run the server yourself.
+
+
+</details>
