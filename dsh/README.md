@@ -1,10 +1,10 @@
 # Freefall × DSH Custom 实时语音协作
 
-**下载：** [Windows x64 一体包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/freefall-live-windows-x64-0.3.0-dsh.4.zip) · [DSH Custom 插件包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/dsh-freefall-adapter-0.3.0-dsh.4.zip) · [发布页](https://github.com/Yan-W-u/freefall/releases/tag/dsh-v0.3.0-dsh.4) · [SHA256SUMS.txt](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/SHA256SUMS.txt)
+**下载：** [Windows x64 一体包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.5/freefall-live-windows-x64-0.3.0-dsh.5.zip) · [DSH Custom 插件包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.5/dsh-freefall-adapter-0.3.0-dsh.5.zip) · [发布页](https://github.com/Yan-W-u/freefall/releases/tag/dsh-v0.3.0-dsh.5) · [SHA256SUMS.txt](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.5/SHA256SUMS.txt)
 
 **跳转：** [操作速查](#usage) · [安装](#install) · [实现与排错](#technical) · [旧版技术资料](#legacy)
 
-DSH Custom 的 Freefall 插件、Windows 悬浮条和屏幕叠加层。发布包不是独立安装器：不含 Python 后端和模型。一体包内已核实有 `freefall-live/bin/freefall-windows.exe`、`freefall-live/dsh/FreefallBar.Collab.exe` 与 `Bar.xaml`，其中悬浮条是旧版，宽 586；当前 `main` 源码是声波星芒样式，空闲宽 448、实时会话宽 486，需重新编译。
+DSH Custom 的 Freefall 插件、Windows 悬浮条和屏幕叠加层。发布包不是独立安装器：已含声波星芒图标和新版悬浮条，空闲宽 448、实时会话宽 486，预编译即可使用，免编译；根 README 现有的横幅也会包含在包内。发布包不含 Python 后端和模型，仍需按安装步骤从源码安装后端并自行准备模型。一体包内含 `freefall-live/bin/freefall-windows.exe`、`freefall-live/dsh/FreefallBar.Collab.exe` 与同版 `Bar.xaml`，无需重新编译即可使用新界面。
 
 <a id="usage"></a>
 ## 操作速查
@@ -85,17 +85,17 @@ Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/csukuangfj/vad/r
 
 ### 4. 准备 Windows 客户端和悬浮条（二选一）
 
-#### 方案 A：预编译二进制（旧版界面）
+#### 方案 A：预编译二进制（新版声波星芒悬浮条，免编译）
 
 下面的脚本先下载一体包和校验文件，**只有 SHA256 与 `SHA256SUMS.txt` 中同名文件一致才解压**，然后复制两个 exe 以及发布包同版的 `Bar.xaml`：
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path -LiteralPath $repo).Path
-$rel = 'https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4'
-$pkgRoot = Join-Path $env:TEMP 'freefall-dsh.4'
+$rel = 'https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.5'
+$pkgRoot = Join-Path $env:TEMP 'freefall-dsh.5'
 New-Item -ItemType Directory -Force -Path $pkgRoot | Out-Null
-$liveName = 'freefall-live-windows-x64-0.3.0-dsh.4.zip'
+$liveName = 'freefall-live-windows-x64-0.3.0-dsh.5.zip'
 $liveZip = Join-Path $pkgRoot $liveName
 $sums = Join-Path $pkgRoot 'SHA256SUMS.txt'
 Invoke-WebRequest -UseBasicParsing -Uri "$rel/$liveName" -OutFile $liveZip
@@ -126,9 +126,9 @@ foreach ($c in $copies) {
 }
 ```
 
-这条路线不用编译，悬浮条是发布包旧版（宽 586）。复制同版 `Bar.xaml` 是为了让旧版 exe 与它配套的界面文件一起使用；它会覆盖 `main` 源码树中的新版 `dsh/Bar.xaml`。插件包是单独的 DSH Custom 插件分发包；按本页把源码目录链接进 profile 时无需解压它。
+这条路线预编译即可使用，免编译；发布包已含声波星芒图标和新版悬浮条，空闲宽 448、实时会话宽 486。复制同版 `Bar.xaml` 是为了让发布包 exe 与配套的界面文件一起使用；它会覆盖 `main` 源码树中的 `dsh/Bar.xaml`。预编译只省去客户端和悬浮条的编译，Python 后端仍按第 2 步从源码安装，模型仍按第 3 步准备。插件包是单独的 DSH Custom 插件分发包；按本页把源码目录链接进 profile 时无需解压它。
 
-#### 方案 B：从当前 `main` 源码编译（新版界面）
+#### 方案 B：从当前 `main` 源码编译（可选，新版界面）
 
 ```powershell
 Set-Location $repo
@@ -136,7 +136,7 @@ cargo build --release --locked --manifest-path clients/Cargo.toml -p freefall-wi
 powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1
 ```
 
-第一条生成 `clients/target/release/freefall-windows.exe`，第二条生成 `dsh/FreefallBar.Collab.exe`。新版声波星芒悬浮条来自这次编译，空闲宽 448、实时会话宽 486。悬浮条运行时读取同目录的 `dsh/Bar.xaml`，请保留 `main` 源码配套的 XAML 和同目录文件，不要只拷走 exe。若之前执行过方案 A，`dsh/Bar.xaml` 已被替换为发布包旧版，需要先从 `main` 源码恢复该文件，再运行本方案编译。
+第一条生成 `clients/target/release/freefall-windows.exe`，第二条生成 `dsh/FreefallBar.Collab.exe`。源码编译同样得到新版声波星芒悬浮条，空闲宽 448、实时会话宽 486；发布包预编译已含该界面，无需为本界面执行本方案。悬浮条运行时读取同目录的 `dsh/Bar.xaml`，请保留 `main` 源码配套的 XAML 和同目录文件，不要只拷走 exe。若之前执行过方案 A，`dsh/Bar.xaml` 已被替换为发布包同版文件；如改用源码方案，请使用 `main` 源码配套的 XAML 再编译。
 
 ### 5. 配置 DSH Custom profile 并重启
 
@@ -231,7 +231,7 @@ Write-Host "已更新配置：$pkgPath；$patch"
 
 ### 实现说明
 
-- `dsh/` 是 DSH Custom 插件目录，包名 `dsh-freefall-adapter`，版本 `0.3.0-dsh.4`。`cordis.patch.yml` 注册插件、本地语音模型路径和 MCP 进程；配置脚本从 `dataRoot` 行识别旧仓库前缀，再整体替换到 `modelDirectory`、`vadModelPath`、Python 命令路径、`cwd` 与 `PYTHONPATH`。
+- `dsh/` 是 DSH Custom 插件目录，包名 `dsh-freefall-adapter`，版本 `0.3.0-dsh.5`。`cordis.patch.yml` 注册插件、本地语音模型路径和 MCP 进程；配置脚本从 `dataRoot` 行识别旧仓库前缀，再整体替换到 `modelDirectory`、`vadModelPath`、Python 命令路径、`cwd` 与 `PYTHONPATH`。
 - DSH 插件启动本地 Python brain 和 WPF 悬浮条，Rust Windows 客户端负责屏幕、键鼠与常驻交互会话。`Bar.cs`/`Bar.xaml` 是悬浮条界面与交互，`collab.js` 处理语音、打字、停止任务与风险确认，`voice.py` 负责本机连续语音识别。
 - 本机语音使用 `.venv/sensevoice/` 下的 SenseVoice 模型和 Silero VAD。`voice.py --install SPEC` 确实存在，但只用于下载并校验可选的 Qwen3-ASR 模型；SenseVoice 的三件套按上面手动下载。
 - 默认模型跟随 DSH 当前选择，也可使用自定义模型，不是硬编码通道。
@@ -240,7 +240,7 @@ Write-Host "已更新配置：$pkgPath；$patch"
 
 - **实时中从哪里看当前麦名？** 悬停麦克风图标；状态栏不显示麦名。点麦克风可暂停或继续，右键可选择其他录音设备。
 - **说话没反应或识别不到？** 先悬停麦克风确认所选设备，右键换一个输入设备；再确认 `.venv/sensevoice/` 三个文件齐全、`.venv` 依赖已安装且系统没有禁用该麦克风。
-- **为什么看不到声波星芒或 448/486 悬浮条？** 发布包里是旧版 exe，宽 586。预编译方案会配套复制发布包同版 `Bar.xaml`；要新界面请先确保 `dsh/Bar.xaml` 是 `main` 源码版本，再按方案 B 重编译 `FreefallBar.Collab.exe`。
+- **声波星芒或 448/486 悬浮条需要自行编译吗？** 不需要。发布包已含声波星芒图标和新版悬浮条，空闲宽 448、实时会话宽 486；预编译方案按方案 A 配套复制发布包同版 `Bar.xaml` 即可使用，免编译。仍需按第 2、3 步准备源码后端与模型；只有自行从源码构建客户端或悬浮条时才需方案 B。
 - **改了插件或配置没生效？** 从托盘退出 DSH Custom 后重启；仅关闭窗口只是最小化到托盘。
 - **配置脚本失败或需要回滚？** 脚本在写入前会把原 `package.json` 与 `cordis.patch.yml` 备份到它输出的 `$env:TEMP` 目录。若提示已有链接指向其他位置或不是目录链接，请先手工检查该链接；脚本不会删除或改写它。
 

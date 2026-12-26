@@ -1,6 +1,6 @@
 {
   "name": "dsh-freefall-adapter",
-  "version": "0.3.0-dsh.4",
+  "version": "0.3.0-dsh.5",
   "description": "DeepSeek Harness adapter for Freefall: launches the local brain, registers MCP tools, and opens the Windows client on demand.",
   "license": "MIT",
   "type": "module",

@@ -8,11 +8,11 @@
 
 ## 下载（Windows x64）
 
-- **[下载 Windows x64 一体包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/freefall-live-windows-x64-0.3.0-dsh.4.zip)**（`freefall-live-windows-x64-0.3.0-dsh.4.zip`）
-- **[下载 DSH Custom 插件包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/dsh-freefall-adapter-0.3.0-dsh.4.zip)**（`dsh-freefall-adapter-0.3.0-dsh.4.zip`）
-- [查看发布页](https://github.com/Yan-W-u/freefall/releases/tag/dsh-v0.3.0-dsh.4) · [安装指南](dsh/README.md#install) · [下载校验文件](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/SHA256SUMS.txt)（`SHA256SUMS.txt`）
+- **[下载 Windows x64 一体包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.5/freefall-live-windows-x64-0.3.0-dsh.5.zip)**（`freefall-live-windows-x64-0.3.0-dsh.5.zip`）
+- **[下载 DSH Custom 插件包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.5/dsh-freefall-adapter-0.3.0-dsh.5.zip)**（`dsh-freefall-adapter-0.3.0-dsh.5.zip`）
+- [查看发布页](https://github.com/Yan-W-u/freefall/releases/tag/dsh-v0.3.0-dsh.5) · [安装指南](dsh/README.md#install) · [下载校验文件](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.5/SHA256SUMS.txt)（`SHA256SUMS.txt`）
 
-> 发布包**不是独立安装器**：不含 Python 后端和模型，仍需配置运行环境、DSH Custom 及支持图片输入的视觉模型。一体包内已核实有 `freefall-live/bin/freefall-windows.exe`、`freefall-live/dsh/FreefallBar.Collab.exe` 和 `Bar.xaml`；其中的悬浮条是旧版，宽 586。当前 `main` 源码才是声波星芒样式，空闲宽 448、实时会话宽 486，需重新编译才能得到新界面。
+> 发布包**不是独立安装器**：已含声波星芒图标和新版悬浮条，空闲宽 448、实时会话宽 486，预编译即可使用，免编译；包内也会包含根 README 现有的横幅。发布包不含 Python 后端和模型，仍需按安装步骤从源码安装后端、配置运行环境和 DSH Custom，并准备支持图片输入的视觉模型。一体包内含 `freefall-live/bin/freefall-windows.exe`、`freefall-live/dsh/FreefallBar.Collab.exe` 和同版 `Bar.xaml`，无需重新编译即可使用新界面。
 
 ## 操作速查
 
@@ -37,7 +37,7 @@
 1. 准备 Windows x64、DSH Custom 桌面版和 Python 3.11；需要自行编译时再准备 Rust 工具链与 .NET Framework 4.x。视觉模型可用 DSH 当前选择，也可配置自定义模型。
 2. 下载本仓库 `main` 源码，在仓库根创建 `.venv`，执行 `.\.venv\Scripts\python.exe -m pip install -e . sherpa-onnx sounddevice numpy`。
 3. 把 `model.int8.onnx`、`tokens.txt`、`silero_vad.onnx` 放入 `.venv/sensevoice/`。
-4. 二选一取得二进制：**预编译方案**把一体包里的 `bin/freefall-windows.exe` 复制到 `clients/target/release/`，把 `dsh/FreefallBar.Collab.exe` 和发布包同版 `Bar.xaml` 复制到 `dsh/`，保持旧版界面；下载脚本会先按 `SHA256SUMS.txt` 核验再解压。**源码方案**执行 `cargo build --release --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-windows` 和 `powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1`，使用 `main` 源码配套的 XAML 得到新版界面。
+4. 二选一取得二进制：**预编译方案**把一体包里的 `bin/freefall-windows.exe` 复制到 `clients/target/release/`，把 `dsh/FreefallBar.Collab.exe` 和发布包同版 `Bar.xaml` 复制到 `dsh/`；发布包已含声波星芒图标和新版悬浮条，空闲宽 448、实时会话宽 486，预编译即可使用，免编译。下载脚本会先按 `SHA256SUMS.txt` 核验再解压。**源码方案**执行 `cargo build --release --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-windows` 和 `powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1`，使用 `main` 源码配套的 XAML 同样得到新版声波星芒界面。两种方案都仍需按第 2、3 步从源码安装后端并准备模型。
 5. 在 DSH Custom profile 中配置依赖 `link:实际目录/dsh`、`bundles` 和 `node_modules` 目录链接，把 `dsh/cordis.patch.yml` 中的旧仓库路径全部替换为实际仓库路径，然后重启 DSH Custom。完整脚本会先检查目标并备份配置到 `$env:TEMP`。
 
 ---
