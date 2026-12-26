@@ -1,62 +1,258 @@
 # Freefall × DSH Custom 实时语音协作
 
-把 Freefall 接入 DSH Custom（DeepSeek Harness）桌面版的插件与本地悬浮条。目标是 **Skydive 式的实时协作体验**：像和人面对面做事一样，直接开口说，不必按住、不必点发送键，也不必等整句话说完；说到一半意图明确就先动手，你可以随时接着补后半句、插话纠正或打字补充；它可以用屏幕上的临时字幕、圆圈和箭头指给你看位置。
+**下载：** [Windows x64 一体包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/freefall-live-windows-x64-0.3.0-dsh.4.zip) · [DSH Custom 插件包](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/dsh-freefall-adapter-0.3.0-dsh.4.zip) · [发布页](https://github.com/Yan-W-u/freefall/releases/tag/dsh-v0.3.0-dsh.4) · [SHA256SUMS.txt](https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4/SHA256SUMS.txt)
 
-## 核心能力
+**跳转：** [操作速查](#usage) · [安装](#install) · [实现与排错](#technical) · [旧版技术资料](#legacy)
 
-- **持续收音，免发送自动执行**：本机 SenseVoice（可选 Qwen3-ASR）模型常驻内存持续监听，句中约 0.4 秒出 partial、停顿约 0.55 秒出最终句，句与句之间麦克风不断开。无需停止录音、按 Enter 或再点确认。
-- **物理降噪 + 模型语义分拣（不靠中文词表屏蔽）**：
-  - 收音物理层使用 120 Hz 高通滤波、Silero VAD（阈值 0.5、最短语音 0.28s）和自适应底噪信噪比门限，滤掉风扇低频声、键盘/鼠标敲击、咳嗽等非语音噪声。
-  - 语义层使用上下文分拣器（`judgeIntent`，约 1 秒级文本判断）区分“用户在对助手说的话”和“旁边别人的闲聊 / 打电话 / 电视外放”。旁人无关语音**不会发给执行引擎**，只在悬浮条提示已忽略；口语语气词（如“那个”“愣着干啥呢”）一字不删地保留，催促进度会被理解为推进当前任务。分拣器超时时默认放行原文（fail-open）。
-- **没说完就先做 + 本机极速动作**：
-  - 本地简单动作（打开已安装应用、上下翻页、返回上一页、切换窗口/标签、音量调节）有 **950ms 识别文本稳定窗口**后才本机直接执行，识别片段还在跳动变化时不抢跑、不走大模型。应用查找覆盖 App Paths、系统目录和开始菜单快捷方式，不限于固定 6 个应用。
-  - 复杂指令由模型意图成熟度判断（`ready` + 置信度 ≥ 0.78 + 非高风险）在说话途中提前启动；说完后的后半句自动排入续做，并提示模型不要重复已完成的步骤。
-- **同一会话文字与语音混用、运行中可插话**：Rust 客户端以 `--interactive` 常驻模式运行，一件任务做完不退出、保留同一模型上下文。任务进行中可以打字 Enter 或继续说下一句话；语音明确纠正（“不要…改成…”）会立即打断当前步骤纠偏，普通闲聊不会随意打断正在执行的任务。说“停止”、点停止键或连按两次 Esc 停下当前任务但保留会话；点「实时」或 Esc 收起悬浮条结束会话并停止截屏。
-- **Skydive 式临时字幕与屏幕教学标注**：给 Windows 客户端补上了 `draw` 能力与全屏透明叠加层（鼠标点击穿透、`SetWindowDisplayAffinity` 对模型截图隐藏，模型不会误读自己的涂鸦）。文字说明跟随刚刚指/圈的目标出现在**目标旁边**（自动四方位避让不遮挡按钮，带引线指向目标边缘），纯对话回复出现在**底部字幕带**；字幕按字数在约 5–11 秒后自动消失，形状标注约 9 秒自动消失，新字幕替换旧字幕而不堆叠。支持 `circle`、`box`、`arrow`、`step`、`point` 等指令教学。
-- **一句话改样式与标注控制**：直接说“把背景颜色改成深蓝色”“把文字改成黄色”“字体大一点 / 字号 28”“清除标注”“隐藏标注 / 恢复标注”，本地即时执行，改色会实时重绘当前可见字幕并保留其剩余消失时间。
-- **安全边界**：
-  - 高风险指令（删除、付款转账、发送消息/邮件、密码等）在控制模式下会被拦下并弹出常驻确认卡，**只有明确说“确认 / 确认执行 / 确定执行 / 执行吧”才继续**，说“取消”放弃。旁人一句“对”“可以”“嗯”不会确认，也不会被当成新任务乱派发。
-  - 指导模式只画屏和文字教学，绝不动键鼠；控制模式才操作真实键鼠。开启语音朗读时，播报期间自动暂停收音防止音箱回声自触发。
-  - 本地即时快捷键与媒体操作通过白名单执行器（`LiveAction.cs`）完成，不会执行任意 shell 命令。
+DSH Custom 的 Freefall 插件、Windows 悬浮条和屏幕叠加层。发布包不是独立安装器：不含 Python 后端和模型。一体包内已核实有 `freefall-live/bin/freefall-windows.exe`、`freefall-live/dsh/FreefallBar.Collab.exe` 与 `Bar.xaml`，其中悬浮条是旧版，宽 586；当前 `main` 源码是声波星芒样式，空闲宽 448、实时会话宽 486，需重新编译。
 
-## 快速开始
+<a id="usage"></a>
+## 操作速查
 
-### 环境要求
+| 想做什么 | 怎么操作 |
+| --- | --- |
+| 只打开悬浮条 | 点 DSH 左侧 **Freefall** 入口。这条入口只打开界面，不自动发起实时协作。 |
+| 用快捷键呼出 | `Ctrl + Alt + Space`；被占用时自动回退到 `Ctrl + Shift + Space`。从隐藏状态呼出时默认会请求实时协作，首次按卡片确认即可。 |
+| 收起悬浮条 | 实时协作中再次用快捷键收起，会暂停麦克风并结束当前会话。只想先打开界面时用 DSH 左侧入口。 |
+| 切换控制或指导 | 默认控制模式，可点模式按钮切换到指导。控制模式会操作键鼠；指导模式只画屏标注。实时中切换模式会结束当前会话，需要重新点「实时」。 |
+| 开始实时语音协作 | 点「实时」。首次按卡片确认模型与全屏共享范围后，直接说话即可，不用按住说话或按发送。开启后按钮显示「协作中」。默认跟随 DSH 当前选择的模型，也可使用自定义模型。 |
+| 打字进入或补充会话 | 在输入框打字按 `Enter`。未开启协作时会进入持续会话并带上这句话；已在协作中则发给当前会话。 |
+| 只停止当前任务 | 任务运行中点「■ 停止」或说“停止”。只停当前任务，协作会话保留，可继续说话或打字。 |
+| 结束实时会话 | 点「协作中」。这会结束整个实时协作会话，和只停当前任务不同。 |
+| 暂停或继续麦克风 | 实时聆听时，点麦克风暂停，再点一次继续。会话保留，暂停期间可打字。 |
+| 查看麦名、换设备 | 实时聆听时悬停麦克风可看当前使用的麦名；右键麦克风选择录音设备。 |
+| 高风险操作二次确认 | 控制模式下，删除、发送、付款等高风险指令会先暂缓执行并弹出确认卡。明确说“确认执行”等确认词才继续，说“取消”放弃；含糊应答不算确认。 |
 
-- Windows 10/11（桌面版 DSH Custom），Rust 工具链、Python 虚拟环境（仓库 `.venv`，含 `sherpa_onnx`、`sounddevice`、`numpy`），以及 `.venv/sensevoice/` 下的 `model.int8.onnx`、`tokens.txt`、`silero_vad.onnx`。
-- .NET Framework 4.x 编译工具（运行 `dsh/build-bar.ps1` 使用系统 `csc.exe`）或 .NET SDK。
-- 支持图片输入的视觉模型。当前默认模型 `meiya-experience/deepseek-v4.1-flash-1214` 实测效果与配置已内置优化（见下方「坐标与性能配置」）。
+<a id="install"></a>
+## 安装（Windows x64）
 
-### 安装与链接
+以下命令在 Windows PowerShell 中运行。需要 Windows x64、DSH Custom 桌面版、Python 3.11（`py -3.11`），以及一个支持图片输入并在 DSH Custom 中配置可用的视觉模型（默认跟随 DSH 当前选择，也可自定义）。只有源码编译才需要 Rust 工具链（`cargo`）和 .NET Framework 4.x（`dsh/build-bar.ps1` 使用其 `csc.exe`）。
 
-DSH Custom 桌面 profile 通过软链接加载本目录（`G:/dot/freefall/dsh`）：
+### 1. 下载 `main` 源码
 
-```json
-"dependencies": { "dsh-freefall-adapter": "link:你的仓库路径/dsh" }
-```
-
-同时确认 profile `package.json` 的 `dsh.profile.bundles` 列表中包含 `"dsh-freefall-adapter"`。
-
-### 编译
+二选一。压缩包方式：
 
 ```powershell
-# 1. 编译 Windows 常驻客户端（release）
-cargo build --release --manifest-path clients/windows/Cargo.toml
+$srcRoot = Join-Path $HOME 'freefall-src'
+New-Item -ItemType Directory -Force -Path $srcRoot | Out-Null
+$zip = Join-Path $env:TEMP 'freefall-main.zip'
+Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/Yan-W-u/freefall/archive/refs/heads/main.zip' -OutFile $zip
+Expand-Archive -LiteralPath $zip -DestinationPath $srcRoot -Force
+$repo = Join-Path $srcRoot 'freefall-main'
+Set-Location $repo
+```
 
-# 2. 编译悬浮条（在普通用户 PowerShell 中运行；输出 FreefallBar.Collab.exe）
+或 `git clone`：
+
+```powershell
+$repo = Join-Path $HOME 'freefall'
+git clone https://github.com/Yan-W-u/freefall.git $repo
+Set-Location $repo
+```
+
+已有源码时，把 `$repo` 设为实际仓库根目录并 `Set-Location $repo`。后续命令沿用同一 PowerShell 会话中的 `$repo`。
+
+### 2. 创建 Python 环境并安装后端、语音依赖
+
+在仓库根执行：
+
+```powershell
+Set-Location $repo
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e . sherpa-onnx sounddevice numpy
+```
+
+发布包不含 Python 后端，后端由这一步从源码安装到仓库的 `.venv`。
+
+### 3. 放置本机语音模型
+
+把以下三个文件下载到仓库的 `.venv/sensevoice/`：
+
+- `model.int8.onnx`：<https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx>
+- `tokens.txt`：<https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt>
+- `silero_vad.onnx`：<https://huggingface.co/csukuangfj/vad/resolve/fba88cd2e921609e7675c3aaf51e0b9b295da4bc/silero_vad.onnx>
+
+可直接运行：
+
+```powershell
+$modelDir = Join-Path $repo '.venv\sensevoice'
+New-Item -ItemType Directory -Force -Path $modelDir | Out-Null
+$sv = 'https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07'
+Invoke-WebRequest -UseBasicParsing -Uri "${sv}/model.int8.onnx" -OutFile (Join-Path $modelDir 'model.int8.onnx')
+Invoke-WebRequest -UseBasicParsing -Uri "${sv}/tokens.txt" -OutFile (Join-Path $modelDir 'tokens.txt')
+Invoke-WebRequest -UseBasicParsing -Uri 'https://huggingface.co/csukuangfj/vad/resolve/fba88cd2e921609e7675c3aaf51e0b9b295da4bc/silero_vad.onnx' -OutFile (Join-Path $modelDir 'silero_vad.onnx')
+```
+
+### 4. 准备 Windows 客户端和悬浮条（二选一）
+
+#### 方案 A：预编译二进制（旧版界面）
+
+下面的脚本先下载一体包和校验文件，**只有 SHA256 与 `SHA256SUMS.txt` 中同名文件一致才解压**，然后复制两个 exe 以及发布包同版的 `Bar.xaml`：
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path -LiteralPath $repo).Path
+$rel = 'https://github.com/Yan-W-u/freefall/releases/download/dsh-v0.3.0-dsh.4'
+$pkgRoot = Join-Path $env:TEMP 'freefall-dsh.4'
+New-Item -ItemType Directory -Force -Path $pkgRoot | Out-Null
+$liveName = 'freefall-live-windows-x64-0.3.0-dsh.4.zip'
+$liveZip = Join-Path $pkgRoot $liveName
+$sums = Join-Path $pkgRoot 'SHA256SUMS.txt'
+Invoke-WebRequest -UseBasicParsing -Uri "$rel/$liveName" -OutFile $liveZip
+Invoke-WebRequest -UseBasicParsing -Uri "$rel/SHA256SUMS.txt" -OutFile $sums
+
+# 先核验 SHA256，未通过则停止，不进入解压步骤
+$sumLine = Get-Content -LiteralPath $sums -Encoding UTF8 | Where-Object { $_ -match ('^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($liveName) + '$') } | Select-Object -First 1
+if (-not $sumLine) { throw "SHA256SUMS.txt 中未找到 $liveName" }
+$expected = ([regex]::Match($sumLine, '^([0-9a-fA-F]{64})\s+')).Groups[1].Value
+$actual = (Get-FileHash -LiteralPath $liveZip -Algorithm SHA256).Hash
+if ($actual -ine $expected) { throw "SHA256 校验失败：$liveName" }
+Write-Host "SHA256 校验通过：$liveName"
+
+$extractRoot = Join-Path $pkgRoot 'live'
+Expand-Archive -LiteralPath $liveZip -DestinationPath $extractRoot -Force
+$liveDir = Join-Path $extractRoot 'freefall-live'
+$copies = @(
+    @{ From = Join-Path $liveDir 'bin\freefall-windows.exe'; To = Join-Path $repo 'clients\target\release\freefall-windows.exe' },
+    @{ From = Join-Path $liveDir 'dsh\FreefallBar.Collab.exe'; To = Join-Path $repo 'dsh\FreefallBar.Collab.exe' },
+    @{ From = Join-Path $liveDir 'dsh\Bar.xaml'; To = Join-Path $repo 'dsh\Bar.xaml' }
+)
+foreach ($c in $copies) {
+    if (-not (Test-Path -LiteralPath $c.From -PathType Leaf)) { throw "发布包缺少文件：$($c.From)" }
+}
+foreach ($c in $copies) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $c.To) | Out-Null
+    Copy-Item -LiteralPath $c.From -Destination $c.To -Force
+}
+```
+
+这条路线不用编译，悬浮条是发布包旧版（宽 586）。复制同版 `Bar.xaml` 是为了让旧版 exe 与它配套的界面文件一起使用；它会覆盖 `main` 源码树中的新版 `dsh/Bar.xaml`。插件包是单独的 DSH Custom 插件分发包；按本页把源码目录链接进 profile 时无需解压它。
+
+#### 方案 B：从当前 `main` 源码编译（新版界面）
+
+```powershell
+Set-Location $repo
+cargo build --release --locked --manifest-path clients/Cargo.toml -p freefall-windows --bin freefall-windows
 powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1
 ```
 
-### 使用
+第一条生成 `clients/target/release/freefall-windows.exe`，第二条生成 `dsh/FreefallBar.Collab.exe`。新版声波星芒悬浮条来自这次编译，空闲宽 448、实时会话宽 486。悬浮条运行时读取同目录的 `dsh/Bar.xaml`，请保留 `main` 源码配套的 XAML 和同目录文件，不要只拷走 exe。若之前执行过方案 A，`dsh/Bar.xaml` 已被替换为发布包旧版，需要先从 `main` 源码恢复该文件，再运行本方案编译。
 
-1. **从桌面图标启动 DSH Custom**（请双击桌面图标启动；不要从带沙箱隔离的工具进程树里启动 DSH，否则其子进程可能因沙箱策略被以退出码 5 终止）。
-2. 点击悬浮条上的青色 **「实时」** 按钮（或麦克风图标），首次确认一次共享范围后进入实时聆听。
-3. 直接说话即可，无需任何发送键。也可以随时在顶部输入框打字按 Enter——未开启协作时打字会自动进入实时协作会话并把这句话带进去，不会掉进旧版单次 10 轮任务通道。
-4. **快捷键**：默认尝试 `Ctrl + Alt + Space`；若被你机器上其他软件占用，自动改用 **`Ctrl + Shift + Space`**（悬停悬浮条左上角图标可看到当前快捷键）。
-5. **右键麦克风图标**：选择具体麦克风（`SenseVoice · 麦克风阵列…` 等）、切换 Qwen3-ASR、开启“朗读回复”或进入传统逐句听写。
-   - 默认未指定麦克风时会自动探测：跳过打不开的蓝牙免提设备和全零死麦（如未插耳麦的耳机插孔），优先选用真正有信号的设备（如内置麦克风阵列），并在状态栏显示实际使用的麦名。
+### 5. 配置 DSH Custom profile 并重启
 
-## 坐标与性能配置
+把下面的 `$profileDir` 改成实际 DSH Custom profile 目录，并确认 `$repo` 是实际仓库根目录。脚本先检查目标，再把 profile 的 `package.json` 和 `dsh/cordis.patch.yml` 备份到 `$env:TEMP`，之后才写入配置。旧仓库前缀从 `cordis.patch.yml` 的 `dataRoot` 行提取，不写死个人目录；已有 `node_modules\dsh-freefall-adapter` 链接若指向同一 `dsh` 目录则复用，指向别处或不是目录链接时停止并提示手工检查。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path -LiteralPath $repo).Path
+$profileDir = (Resolve-Path -LiteralPath 'C:\actual\dsh-profile').Path   # 改成实际 profile 目录
+
+$dshDir = (Resolve-Path -LiteralPath (Join-Path $repo 'dsh')).Path.TrimEnd('\')
+$pkgPath = Join-Path $profileDir 'package.json'
+$patch = Join-Path $dshDir 'cordis.patch.yml'
+if (-not (Test-Path -LiteralPath $dshDir -PathType Container)) { throw "缺少目录：$dshDir" }
+foreach ($target in @($pkgPath, $patch)) {
+    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) { throw "缺少配置文件：$target" }
+}
+
+# 读取并验证配置；以下任何检查失败都在写入前停止
+$pkg = [IO.File]::ReadAllText($pkgPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+$yaml = [IO.File]::ReadAllText($patch, [Text.Encoding]::UTF8)
+$prefixMatch = [regex]::Match($yaml, "(?m)^\s*dataRoot:\s*['""]?(.+?)/\.venv/sensevoice/?['""]?\s*$")
+if (-not $prefixMatch.Success) { throw '未从 cordis.patch.yml 的 dataRoot 行提取到旧仓库前缀，请手工检查。' }
+$oldPrefix = $prefixMatch.Groups[1].Value.TrimEnd('/')
+if ([string]::IsNullOrWhiteSpace($oldPrefix)) { throw '旧仓库前缀为空，请手工检查。' }
+
+# 检查 node_modules 链接：同一目录复用，不同目标或普通目录则停止
+$nm = Join-Path $profileDir 'node_modules'
+if ((Test-Path -LiteralPath $nm) -and -not (Test-Path -LiteralPath $nm -PathType Container)) { throw "node_modules 不是目录，请手工检查：$nm" }
+$link = Join-Path $nm 'dsh-freefall-adapter'
+$existingLink = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+$needLink = $false
+if ($null -eq $existingLink) {
+    $needLink = $true
+} else {
+    $isDirLink = $existingLink.PSIsContainer -and ($existingLink.Attributes -band [IO.FileAttributes]::ReparsePoint) -and ($existingLink.LinkType -in @('Junction', 'SymbolicLink'))
+    if (-not $isDirLink) { throw "已存在且不是目录链接，请手工检查：$link" }
+    $rawTarget = [string](@($existingLink.Target)[0])
+    if ([string]::IsNullOrWhiteSpace($rawTarget)) { throw "无法确认现有目录链接目标，请手工检查：$link" }
+    if (-not [IO.Path]::IsPathRooted($rawTarget)) { $rawTarget = Join-Path $existingLink.Parent.FullName $rawTarget }
+    try { $existingTarget = (Resolve-Path -LiteralPath $rawTarget -ErrorAction Stop).Path.TrimEnd('\') }
+    catch { throw "现有目录链接目标无法解析，请手工检查：$link -> $rawTarget" }
+    if ($existingTarget -ine $dshDir) { throw "现有目录链接指向其他位置，请手工检查并自行处理：$link -> $existingTarget" }
+    Write-Host "复用已有目录链接：$link -> $existingTarget"
+}
+
+# 在内存中准备新配置
+$linkTarget = $dshDir -replace '\\', '/'
+if (-not $pkg.PSObject.Properties['dependencies']) {
+    $pkg | Add-Member -NotePropertyName dependencies -NotePropertyValue ([pscustomobject]@{})
+}
+$pkg.dependencies | Add-Member -NotePropertyName 'dsh-freefall-adapter' -NotePropertyValue "link:$linkTarget" -Force
+if (-not $pkg.PSObject.Properties['dsh']) {
+    $pkg | Add-Member -NotePropertyName dsh -NotePropertyValue ([pscustomobject]@{})
+}
+if (-not $pkg.dsh.PSObject.Properties['profile']) {
+    $pkg.dsh | Add-Member -NotePropertyName profile -NotePropertyValue ([pscustomobject]@{})
+}
+if (-not $pkg.dsh.profile.PSObject.Properties['bundles']) {
+    $pkg.dsh.profile | Add-Member -NotePropertyName bundles -NotePropertyValue @()
+}
+$bundles = @($pkg.dsh.profile.bundles)
+if ($bundles -notcontains 'dsh-freefall-adapter') {
+    $pkg.dsh.profile.bundles = @($bundles + 'dsh-freefall-adapter')
+}
+$json = $pkg | ConvertTo-Json -Depth 100
+$repoPosix = ($repo -replace '\\', '/').TrimEnd('/')
+$updatedYaml = $yaml.Replace($oldPrefix, $repoPosix)
+
+# 写入前把两份原配置备份到 TEMP
+$backupDir = Join-Path $env:TEMP ('freefall-config-backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+Copy-Item -LiteralPath $pkgPath -Destination (Join-Path $backupDir 'profile-package.json')
+Copy-Item -LiteralPath $patch -Destination (Join-Path $backupDir 'dsh-cordis.patch.yml')
+Write-Host "配置已备份到：$backupDir"
+
+if ($needLink) {
+    New-Item -ItemType Directory -Force -Path $nm | Out-Null
+    New-Item -ItemType Junction -Path $link -Target $dshDir | Out-Null
+    Write-Host "已创建目录链接：$link -> $dshDir"
+}
+$utf8 = New-Object Text.UTF8Encoding($false)
+[IO.File]::WriteAllText($pkgPath, $json, $utf8)
+[IO.File]::WriteAllText($patch, $updatedYaml, $utf8)
+Write-Host "已更新配置：$pkgPath；$patch"
+```
+
+完成后从系统托盘右键退出 DSH Custom，再重新启动。只点窗口右上角关闭不会退出进程；配置和插件需要重启后生效。
+
+<a id="technical"></a>
+## 实现与排错
+
+### 实现说明
+
+- `dsh/` 是 DSH Custom 插件目录，包名 `dsh-freefall-adapter`，版本 `0.3.0-dsh.4`。`cordis.patch.yml` 注册插件、本地语音模型路径和 MCP 进程；配置脚本从 `dataRoot` 行识别旧仓库前缀，再整体替换到 `modelDirectory`、`vadModelPath`、Python 命令路径、`cwd` 与 `PYTHONPATH`。
+- DSH 插件启动本地 Python brain 和 WPF 悬浮条，Rust Windows 客户端负责屏幕、键鼠与常驻交互会话。`Bar.cs`/`Bar.xaml` 是悬浮条界面与交互，`collab.js` 处理语音、打字、停止任务与风险确认，`voice.py` 负责本机连续语音识别。
+- 本机语音使用 `.venv/sensevoice/` 下的 SenseVoice 模型和 Silero VAD。`voice.py --install SPEC` 确实存在，但只用于下载并校验可选的 Qwen3-ASR 模型；SenseVoice 的三件套按上面手动下载。
+- 默认模型跟随 DSH 当前选择，也可使用自定义模型，不是硬编码通道。
+
+### 常见问题
+
+- **实时中从哪里看当前麦名？** 悬停麦克风图标；状态栏不显示麦名。点麦克风可暂停或继续，右键可选择其他录音设备。
+- **说话没反应或识别不到？** 先悬停麦克风确认所选设备，右键换一个输入设备；再确认 `.venv/sensevoice/` 三个文件齐全、`.venv` 依赖已安装且系统没有禁用该麦克风。
+- **为什么看不到声波星芒或 448/486 悬浮条？** 发布包里是旧版 exe，宽 586。预编译方案会配套复制发布包同版 `Bar.xaml`；要新界面请先确保 `dsh/Bar.xaml` 是 `main` 源码版本，再按方案 B 重编译 `FreefallBar.Collab.exe`。
+- **改了插件或配置没生效？** 从托盘退出 DSH Custom 后重启；仅关闭窗口只是最小化到托盘。
+- **配置脚本失败或需要回滚？** 脚本在写入前会把原 `package.json` 与 `cordis.patch.yml` 备份到它输出的 `$env:TEMP` 目录。若提示已有链接指向其他位置或不是目录链接，请先手工检查该链接；脚本不会删除或改写它。
+
+<a id="legacy"></a>
+## 旧版技术资料
+
+以下折叠保留原 dsh 文档中的技术参数、模块职责和测试命令，供对照旧版实现；当前操作与安装以本页上方为准。
+
+<details>
+<summary>坐标、性能与模型桥接参数（点击展开）</summary>
+
+### 坐标与性能配置
 
 插件启动本地 Freefall brain 时通过 `ownerEnv()` 注入以下经过实测调优的参数（`config.py` 自动映射 `FREEFALL_<字段名大写>` 环境变量）：
 
@@ -73,10 +269,14 @@ powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1
 ### 模型桥接（避免“模型没有返回文字”）
 
 `model.js` 对内置 DSH 模型（非自定义 API key）优先把请求**直接透传到本机 OpenAI 兼容网关**（默认 `http://127.0.0.1:8326/v1`，环境变量 `DSH_OPENAI_GATEWAY_PORT` 可覆盖端口，密钥动态读取自 `DSH_HOME/openai-gateway/api-key`）：
+
 - 网关请求先缓冲直到出现第一块非空正文才写给大脑；若网关空返回或不可用，自动回退到 `ctx.llm.stream`（预算 4096，纯思考空回复自动用 8192 重试一次）。
 - 用户主动“停止”导致的流中止会安静结束，不弹报错。
 
-## 代码结构与模块职责
+</details>
+
+<details>
+<summary>代码结构与模块职责（点击展开）</summary>
 
 | 文件 | 职责 |
 | --- | --- |
@@ -85,7 +285,7 @@ powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1
 | `model.js` | DSH 模型配置、`bridge`（本机网关 SSE 透传 + `ctx.llm` 回退重试）、`transcribe`、`judgeIntent`（带上下文的意图与背景人声分拣） |
 | `brain.js` | 本地 Python Freefall brain 进程管理与就绪轮询、stdout/stderr 诊断缓冲、退出与重试 |
 | `bar.js` | WPF 悬浮条子进程管理、JSON Lines 消息桥接、干净环境白名单、未处理异常防护（单行处理错误不会打挂 DSH 宿主） |
-| `voice.py` | `--continuous` 常驻连续收音：模型只加载一次，120Hz 高通、VAD + 底噪 SNR 门限切句，partial / utterance 流式输出；`--install` 模型安装 |
+| `voice.py` | `--continuous` 常驻连续收音：模型只加载一次，120Hz 高通、VAD + 底噪 SNR 门限切句，partial / utterance 流式输出；`--install SPEC` 仅下载并校验可选的 Qwen3-ASR 模型，SenseVoice 模型按上文手动放置 |
 | `draw-parse.js` | 模型 draw 文本行解析为屏幕叠加层原语、`#N` 元素框缺失保护（不画到 0,0）、中文样式/清除/隐藏标注自然语言解析 |
 | `instant.js` | 本地即时动作正则匹配（打开应用/翻页/快捷键/媒体键）、停止/确认/取消词、严格高风险词表、语音纠偏词判断 |
 | `Overlay.cs` | 全屏透明点击穿透叠加层（PerMonitorV2 DPI）：`caption` 四方位锚点避让与引线、TTL 自动过期、形状标注、持久安全确认卡、改色保留剩余 TTL 实时重绘 |
@@ -93,9 +293,12 @@ powershell -ExecutionPolicy Bypass -File dsh/build-bar.ps1
 | `LiveAction.cs` | 本地白名单动作执行器：按名称查找已安装应用、白名单快捷键、媒体音量键、目标窗口滚动 |
 | `clients/core/src/runner.rs` / `session.rs` / `lines.rs` | `--interactive` 常驻会话循环（stdin JSON 指令、stdout `FFSTATE`/`FFOVERLAY` 流）、`draw` 能力透传、交互模式下忽略普通键鼠输入接管中断（只保留双击 Esc 和显式停止） |
 
-## 测试
+</details>
 
-```bash
+<details>
+<summary>测试命令（点击展开）</summary>
+
+```powershell
 # Node 单元测试
 node dsh/collab.test.mjs
 node dsh/model.test.mjs
@@ -117,10 +320,4 @@ node dsh/integration.mjs
 node dsh/collab-e2e.test.mjs
 ```
 
-## 常见问题排查
-
-- **改了 `index.js` / `collab.js` / `model.js` / `instant.js` 后没生效？** 这些文件加载在 DSH 服务端内存里，必须**从托盘右键「退出」DSH Custom 后重新双击桌面图标启动**（点窗口右上角 X 只是最小化到托盘）。只改 `voice.py` 时重开麦克风即可重新拉起语音进程；只改 C# 时替换 EXE 后重启悬浮条进程即可。
-- **麦克风说话没反应？** 先看状态栏显示的麦名（`实时聆听中 · …麦名…`）和音量条。若系统默认麦是没插耳机的插孔麦，插件会自动换麦；也可右键麦克风手动指定 `麦克风阵列` 或你正在使用的耳麦。
-- **高风险指令没反应？** 它正在等你说明确的“确认执行”（或“取消”）。旁人一句“对”不会触发。
-- **为什么悬浮条/后台日志里没看到详细点击坐标？** 插件内存 `output` 只保留尾部摘要，完整模型原文、解析命令与点击坐标在 `runs/` 目录下的 JSONL 会话日志里。
-- **不要从 AI 沙箱 shell 拉起 DSH**：沙箱的 Windows Job Object 会让 DSH 拉起的 Python/.NET 子进程随机在启动前以退出码 5 零输出被杀。需要重启 DSH 时由用户在桌面手动启动。
+</details>
