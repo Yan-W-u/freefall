@@ -1,12 +1,9 @@
 <div align="center">
-  <img src="assets/live-collab-logo.png" alt="Freefall Live · 实时语音协作" width="840">
+  <img src="assets/live-header.svg" alt="Freefall Live · 实时语音协作" width="840">
   <br><br>
-  <a href="https://github.com/Yan-W-u/freefall"><img src="https://img.shields.io/badge/repo-Yan--W--u%2Ffreefall-2563EB?logo=github" alt="repo"></a>
   <a href="https://github.com/Yan-W-u/freefall/releases/latest"><img src="https://img.shields.io/github/v/release/Yan-W-u/freefall?label=release&color=0EA5E9" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D4?logo=windows" alt="Windows 10/11">
-  <img src="https://img.shields.io/badge/host-DSH%20Custom-0F172A" alt="DSH Custom">
-  <a href="https://github.com/Yan-W-u/freefall/issues"><img src="https://img.shields.io/badge/issues-welcome-22D3EE" alt="Issues welcome"></a>
 </div>
 
 <br>

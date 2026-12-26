@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="164" viewBox="0 0 900 164" role="img" aria-labelledby="ff-title ff-desc">
+  <title id="ff-title">Freefall Live</title>
+  <desc id="ff-desc">实时语音协作 — 四色声波星芒标志，搭配薄荷至紫色渐变波形与一枚暖黄星芒。</desc>
+  <defs>
+    <linearGradient id="ff-bg" x1="0" y1="0" x2="900" y2="164" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#141026"/>
+      <stop offset=".52" stop-color="#1B1433"/>
+      <stop offset="1" stop-color="#23183C"/>
+    </linearGradient>
+    <linearGradient id="ff-flow" x1="540" y1="84" x2="856" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#76E4D4"/>
+      <stop offset=".48" stop-color="#A9BAFF"/>
+      <stop offset="1" stop-color="#9185FA"/>
+    </linearGradient>
+    <linearGradient id="ff-accent" x1="284" y1="0" x2="332" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#76E4D4"/>
+      <stop offset=".55" stop-color="#A9BAFF"/>
+      <stop offset="1" stop-color="#9185FA"/>
+    </linearGradient>
+    <linearGradient id="ff-star" x1="788" y1="22" x2="800" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFBE8"/>
+      <stop offset=".5" stop-color="#F7E6AA"/>
+      <stop offset="1" stop-color="#F5D482"/>
+    </linearGradient>
+    <radialGradient id="ff-star-halo" cx="793" cy="38" r="31" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F7E6AA" stop-opacity=".24"/>
+      <stop offset=".48" stop-color="#F7E6AA" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#F7E6AA" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="900" height="164" rx="24" fill="url(#ff-bg)"/>
+  <rect x=".5" y=".5" width="899" height="163" rx="23.5" fill="none" stroke="#FFFFFF" stroke-opacity=".08"/>
+
+  <!-- Freefall Live mark · 38 × 38, drawn at 2× -->
+  <g transform="translate(44 48) scale(2)">
+    <path fill="#76E4D4" d="M2 18 Q2 16 4 16 H7 Q9 16 9 18 V26 Q9 28 7 28 H4 Q2 28 2 26 Z"/>
+    <path fill="#A9BAFF" d="M12 7 Q12 5 14 5 H17 Q19 5 19 7 V31 Q19 33 17 33 H14 Q12 33 12 31 Z"/>
+    <path fill="#9185FA" d="M22 20 Q22 18 24 18 H27 Q29 18 29 20 V26 Q29 28 27 28 H24 Q22 28 22 26 Z"/>
+    <path fill="#F7E6AA" d="M30 1 Q31 9 38 10 Q31 11 30 18 Q29 11 22 10 Q29 9 30 1 Z"/>
+  </g>
+
+  <text x="142" y="80" fill="#FFFFFF" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="41" font-weight="800" letter-spacing="-1">Freefall Live</text>
+  <text x="143" y="112" fill="#DDD8F2" font-family="'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="20" font-weight="500" letter-spacing="1.2">实时语音协作</text>
+  <path d="M288 105 H328" fill="none" stroke="url(#ff-accent)" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="337" cy="105" r="2" fill="#F7E6AA"/>
+
+  <!-- Voice waves: mint at the source, violet as they travel -->
+  <g fill="none" stroke="url(#ff-flow)" stroke-linecap="round">
+    <path d="M544 77 C564 77 574 47 594 47 C620 47 636 101 662 101 C687 101 703 37 728 37 C754 37 770 95 796 95 C820 95 832 75 856 75" stroke-width="1.6" opacity=".48"/>
+    <path d="M544 97 C564 97 574 67 594 67 C620 67 636 121 662 121 C687 121 703 57 728 57 C754 57 770 115 796 115 C820 115 832 95 856 95" stroke-width="1.6" opacity=".32"/>
+    <path d="M544 86 C564 86 574 56 594 56 C620 56 636 110 662 110 C687 110 703 46 728 46 C754 46 770 104 796 104 C820 104 832 84 856 84" stroke-width="4.4"/>
+  </g>
+  <circle cx="793" cy="38" r="31" fill="url(#ff-star-halo)"/>
+  <path d="M793 21 C794.5 31 797.5 34.5 807 38 C797.5 41.5 794.5 45 793 55 C791.5 45 788.5 41.5 779 38 C788.5 34.5 791.5 31 793 21 Z" fill="url(#ff-star)"/>
+</svg>
