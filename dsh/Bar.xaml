@@ -1,4 +1,4 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Freefall" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize" ShowInTaskbar="True" Topmost="True" SizeToContent="Height" Width="586" FontFamily="Microsoft YaHei UI" FontSize="13" Foreground="#F8FAFF" TextOptions.TextFormattingMode="Display">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Freefall" WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize" ShowInTaskbar="True" Topmost="True" SizeToContent="Height" Width="448" FontFamily="Microsoft YaHei UI" FontSize="13" Foreground="#F4F0FF" TextOptions.TextFormattingMode="Display">
  <Window.Resources>
   <DrawingImage x:Key="FreefallMark">
    <DrawingImage.Drawing>
@@ -13,43 +13,43 @@
   </DrawingImage>
   <Style TargetType="Button">
    <Setter Property="Foreground" Value="#E5E9F5"/><Setter Property="Background" Value="Transparent"/>
-   <Setter Property="Cursor" Value="Hand"/><Setter Property="MinWidth" Value="32"/><Setter Property="Height" Value="34"/>
-   <Setter Property="Margin" Value="2,0"/><Setter Property="Padding" Value="8,0"/>
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="MinWidth" Value="26"/><Setter Property="Height" Value="28"/>
+   <Setter Property="Margin" Value="0,0,1,0"/><Setter Property="Padding" Value="5,0"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
-    <Border x:Name="bg" Background="{TemplateBinding Background}" CornerRadius="17" Padding="{TemplateBinding Padding}">
+    <Border x:Name="bg" Background="{TemplateBinding Background}" CornerRadius="14" Padding="{TemplateBinding Padding}">
      <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
     </Border>
     <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bg" Property="Opacity" Value=".78"/><Setter TargetName="bg" Property="Background" Value="#586688"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bg" Property="Opacity" Value=".8"/></Trigger>
      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="bg" Property="Opacity" Value=".45"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
  </Window.Resources>
- <Border Margin="16" Padding="10,9" CornerRadius="27" BorderThickness="1" BorderBrush="#536078">
-  <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#FA222939" Offset="0"/><GradientStop Color="#FD11131C" Offset="1"/></LinearGradientBrush></Border.Background>
+ <Border Margin="10" Padding="8,5" CornerRadius="20" BorderThickness="1" BorderBrush="#3B3350">
+  <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#171427" Offset="0"/><GradientStop Color="#201A32" Offset="1"/></LinearGradientBrush></Border.Background>
   <Border.Effect><DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity=".42"/></Border.Effect>
   <StackPanel>
    <DockPanel LastChildFill="True">
-    <Grid Name="Grip" Width="38" Background="Transparent" Cursor="SizeAll" ToolTip="拖动悬浮条">
-     <Image Source="{StaticResource FreefallMark}" Width="34" Height="34" IsHitTestVisible="False"/>
+    <Grid Name="Grip" Width="28" Background="Transparent" Cursor="SizeAll" ToolTip="拖动悬浮条">
+     <Image Source="{StaticResource FreefallMark}" Width="24" Height="24" IsHitTestVisible="False"/>
     </Grid>
     <Button DockPanel.Dock="Right" Name="Dismiss" FontFamily="Segoe MDL2 Assets" FontSize="11" Content="&#xE711;" ToolTip="收起 · Esc"/>
-    <Button DockPanel.Dock="Right" Name="Stop" Background="#9B354A" Visibility="Collapsed" Content="■  停止"/>
-    <Button DockPanel.Dock="Right" Name="Go" Background="#F3F6FF" Foreground="#121929" Width="34" FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE74A;" ToolTip="发送 · Enter"/>
+    <Button DockPanel.Dock="Right" Name="Stop" Background="#3D2540" Visibility="Collapsed" Content="■  停止"/>
+    <Button DockPanel.Dock="Right" Name="Go" Background="#C7BEFF" Foreground="#1B1630" Width="28" FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE74A;" ToolTip="发送 · Enter"/>
     <Button DockPanel.Dock="Right" Name="Mic" FontFamily="Segoe MDL2 Assets" FontSize="16" Content="&#xE720;" ToolTip="中文听写 · 识别后按 Enter"/>
-    <Button DockPanel.Dock="Right" Name="Live" Background="#244B45" Content="实时" ToolTip="开启/结束实时语音协作：说完自动执行，可边听边打字"/>
-    <Button DockPanel.Dock="Right" Name="Mode" Background="#30394B" Content="指导 ⌄" ToolTip="切换指导或控制"/>
+    <Button DockPanel.Dock="Right" Name="Live" Background="#2676E4D4" Foreground="#76E4D4" Content="实时" ToolTip="开启/结束实时语音协作：说完自动执行，可边听边打字"/>
+    <Button DockPanel.Dock="Right" Name="Mode" Background="Transparent" Foreground="#CFC8E3" Content="指导 ⌄" ToolTip="切换指导或控制"/>
     <Grid Margin="9,0,6,0">
-     <TextBlock Name="Hint" VerticalAlignment="Center" Foreground="#ACB6CA" FontSize="15" Text="想在屏幕上做什么？"/>
-     <TextBox Name="Prompt" CaretBrush="White" FontSize="15" Background="Transparent" MaxLength="6000" Foreground="White" BorderThickness="0" VerticalContentAlignment="Center" Padding="0"/>
+     <TextBlock Name="Hint" VerticalAlignment="Center" Foreground="#9A93B2" FontSize="13" TextTrimming="CharacterEllipsis" Text="想在屏幕上做什么？"/>
+     <TextBox Name="Prompt" CaretBrush="White" FontSize="13" Background="Transparent" MaxLength="6000" Foreground="#F5F1FF" BorderThickness="0" VerticalContentAlignment="Center" Padding="0"/>
     </Grid>
    </DockPanel>
    <StackPanel Name="Detail" Visibility="Collapsed" Margin="14,9,14,6">
-    <Border Height="1" Background="#354052" Margin="0,0,0,10"/>
-    <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto"><TextBlock Name="Message" TextWrapping="Wrap" Foreground="#E0E7F6" LineHeight="22"/></ScrollViewer>
+    <Border Height="1" Background="#3B3350" Margin="0,0,0,10"/>
+    <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto"><TextBlock Name="Message" TextWrapping="Wrap" Foreground="#E8E1F4" LineHeight="22"/></ScrollViewer>
     <StackPanel Name="Choices" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
-     <Button Name="Cancel" Content="取消"/><Button Name="Accept" Background="#425BB5" Content="确认并开始" Padding="16,0"/>
+     <Button Name="Cancel" Content="取消"/><Button Name="Accept" Background="#C7BEFF" Foreground="#1B1630" Content="确认并开始" Padding="16,0"/>
     </StackPanel>
    </StackPanel>
   </StackPanel>

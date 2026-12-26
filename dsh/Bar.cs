@@ -629,15 +629,15 @@ class Bar {
    var liveBtn=Find<Button>("Live");
    Visible("Live",!taskBusy||sessionOn);
    liveBtn.Content=sessionOn?"协作中":"实时";
-   BrushApply(liveBtn,sessionOn?"#2A7B6C":"#244B45");
+   BrushApply(liveBtn,sessionOn?"#3D76E4D4":"#2676E4D4");
    string shortMic=activeMicName.Length>0?(activeMicName.Split('(')[0].Trim()):"";
-   hint.Text=sessionOn?(continuousMic?("实时聆听中"+(shortMic.Length>0?" · "+shortMic:"")+" · 直接说话或打字"):"实时协作已开启 · 打字或点麦克风")
+   hint.Text=sessionOn?(continuousMic?"实时聆听中":"实时协作已开启")
      :(taskBusy?(pending?"准备中…":"正在处理屏幕任务…"):"想在屏幕上做什么？");
    Visible("Hint",input.Text.Length==0);
-   BrushApply(mic,continuousMic?"#235B4D":"Transparent");
-   mic.Foreground=continuousMic?Brushes.LightGreen:new SolidColorBrush((Color)ColorConverter.ConvertFromString("#E5E9F5"));
-   mic.ToolTip=continuousMic?"实时聆听中 · 点击暂停麦克风（会话保留，可打字）":"开启实时语音协作（说完自动执行，无需发送）";
-   double targetW=sessionOn?660:(taskBusy?312:586);
+   BrushApply(mic,"Transparent");
+   mic.Foreground=new SolidColorBrush((Color)ColorConverter.ConvertFromString(continuousMic?"#76E4D4":"#E5E9F5"));
+   mic.ToolTip=continuousMic?("实时聆听中"+(shortMic.Length>0?" · "+shortMic:"")+" · 点击暂停麦克风（会话保留，可打字）"):"开启实时语音协作（说完自动执行，无需发送）";
+   double targetW=sessionOn?(taskBusy?520:486):(taskBusy?312:448);
    double delta=w.Width-targetW;
    w.Width=targetW;
    w.Left=Math.Max(0,Math.Min(w.Left+delta/2,SystemParameters.WorkArea.Width-w.Width));
@@ -765,6 +765,7 @@ class Bar {
    try{SetProcessDpiAwarenessContext(new IntPtr(-4));}catch{}
    var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
    using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Bar.xaml"))) w=(Window)XamlReader.Load(stream);
+    w.Icon=(ImageSource)w.Resources["FreefallMark"];w.ShowInTaskbar=true;w.Topmost=true;
    w.Top=SystemParameters.WorkArea.Top;left=w.Left=(SystemParameters.WorkArea.Width-w.Width)/2;
    input=Find<TextBox>("Prompt");hint=Find<TextBlock>("Hint");message=Find<TextBlock>("Message");
    mode=Find<Button>("Mode");mic=Find<Button>("Mic");
@@ -892,8 +893,7 @@ class Bar {
        int lv;if(int.TryParse(line.Substring(6),out lv))lastMicLevel=lv;
        if(continuousMic&&collabActive&&input.Text.Length==0){
          int bars=Math.Min(10,Math.Max(0,lastMicLevel));
-         string shortMic=activeMicName.Length>0?(activeMicName.Split('(')[0].Trim()):"";
-         hint.Text="实时聆听中"+(shortMic.Length>0?" · "+shortMic:"")+"  "+new string('▮',bars)+new string('·',10-bars)+"  · 直接说话或打字";
+         hint.Text="实时聆听中  "+new string('▮',bars)+new string('·',10-bars);
        }
        return;
      }
@@ -926,7 +926,7 @@ class Bar {
      }
      if(line=="mic-stopped"){
        continuousMic=false;contWantStart=false;mic.Content="\uE720";
-       if(collabActive)hint.Text="麦克风已暂停 · 点麦克风继续说话，或直接打字";
+       if(collabActive)hint.Text="麦克风已暂停 · 点麦克风继续";
        Refresh();return;
      }
      if(line.StartsWith("error ")){
